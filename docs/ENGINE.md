@@ -271,3 +271,28 @@ blur_saturation=1.5
 - light: `#e6e9f3` (светлый серо-голубой в тон верхней части обоев), dark: `#0a0d1a` (глубокий синий из обоев);
 - `niri-layout.kdl`: `background-color "{{niri_bg}}"`; `effects_block()`: `overview { backdrop-color "<niri_bg>" }`;
 - проверено: середина прокрутки и фон обзора = цвет токена (в dark `(10,13,26)`), в обеих темах смотрится в тон.
+
+## Liquid Glass (pass 13)
+
+`settings.conf`: добавлен ключ **`glass=on|off`** (по умолчанию `on`); CLI:
+`aqua glass on|off|toggle|status` (как `aqua blur`, дёргает `aqua apply` + уведомление).
+`glass` можно менять независимо от `blur`, но эффект рассчитан на работу с размытием.
+
+Что делает `glass=on` — в `tokens()` ПОВЕРХ `*_blur` подставляются токены темы `*_glass`:
+- waybar: `bar_bg_glass` (сильно прозрачный градиент с верхним бликом), `bar_border_glass`
+  (светлая кромка-«спека»), `bar_highlight_glass` (ярче внутренняя подсветка);
+- fuzzel: `fz_bg_glass` (alpha ~0.66 dark / ~0.71 light) + `fz_border_glass` (белая кромка);
+- mako: `mk_bg_glass` + `mk_border_glass`;
+- контрол-центр (`aqua-cc`): в `build_css()` берутся `mk_bg_glass`/`mk_border_glass`, плитки прозрачнее
+  (light `rgba(255,255,255,.45)`, dark `rgba(255,255,255,.06)`), верхний блик ярче; апплет сам
+  перекрашивается при смене `settings.conf` (следит за mtime в `watch()`).
+
+`glass=off` возвращает прежние поверхности (`*_blur` при `blur=on`, иначе исходные `*_bg`).
+Значения (light / dark):
+```
+bar_bg_glass       linear-gradient(180deg, #ffffff9e, #f3f4f98a 55%, #e9ebf27d) / linear-gradient(180deg, #3d414d9e, #22242c94 55%, #191b228f)
+bar_border_glass   #ffffffa6 / #ffffff38          bar_highlight_glass  rgba(255,255,255,0.85) / rgba(255,255,255,0.16)
+fz_bg_glass        #f8f8fbb5 / #1e2027ab         fz_border_glass      #ffffffd9 / #ffffff4d
+mk_bg_glass        #f4f4f4bd / #23252cad         mk_border_glass      #ffffffc2 / #ffffff42
+```
+

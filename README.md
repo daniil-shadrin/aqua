@@ -33,6 +33,8 @@
   - плитки на стекле, радиусы 26/18, тень, blur, иконки — инлайн-SVG.
 - **Размытие niri** (`background-effect`): waybar, fuzzel, mako, контрол-центр и окно Alacritty;
   включается/выключается: `aqua blur on|off|toggle|status` (настройки — `settings.conf`, по умолчанию on).
+- **Liquid Glass** (`glass=on` в `settings.conf`, `aqua glass on|off|toggle|status`): более прозрачные
+  «стеклянные» фоны и светлая кромка-блик у waybar, fuzzel, mako и контрол-центра; выключается одной командой.
 - **fuzzel** в стиле Spotlight, **mako** в стиле баннеров macOS, **alacritty** с тёмной темой из дизайна,
   **swaylock**, **GTK3/4** (gtk.css).
 - **Шрифты**: Inter — везде в UI (fontconfig-алиасы + gsettings + gtk settings.ini), JetBrainsMono Nerd Font —
@@ -119,14 +121,16 @@ aqua list                 # список тем
 aqua current              # текущая тема
 aqua reload               # перерисовать конфиги/обои и перезапустить приложения
 aqua blur on|off|toggle|status
+aqua glass on|off|toggle|status   # Liquid Glass: прозрачные фоны + блик на кромке
 aqua setting blur_passes 4   # blur_offset / blur_noise / blur_saturation
 aqua gen-wallpaper light     # перегенерировать обои темы
 ```
 
 - **Контрол-центр**: наведение на пилюлю (солнце/луна) в правом конце бара; клик — смена темы.
   Лог событий апплета: `~/.cache/aqua-cc.log`.
-- **Blur** живёт в `~/.config/aqua/settings.conf` (`blur=on|off`, `passes/offset/noise/saturation`).
-  Выключение убирает `blur{}` и правила, возвращает непрозрачные фоны — если нужна экономия батареи.
+- **Настройки** живут в `~/.config/aqua/settings.conf`: `blur=on|off` (размытие niri),
+  `glass=on|off` (Liquid Glass), `blur_passes/offset/noise/saturation`. Выключение blur убирает `blur{}`
+  и правила и возвращает непрозрачные фоны — если нужна экономия батареи.
 - **Шрифты**: UI — Inter (`fc-match sans-serif` → Inter), терминал — JetBrainsMono Nerd Font 11
   (`~/.config/alacritty/alacritty.toml`).
 - **Обзор/скролл**: цвет фона рабочих столов и обзора берётся из темы (`niri_bg`), серой полосы нет.

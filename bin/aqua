@@ -10,6 +10,7 @@ Usage:
   aqua reload                 перечитать текущую тему
   aqua gen-wallpaper [theme]  перегенерировать обои
   aqua blur [on|off|toggle|status]  размытие (niri background-effect) вкл/выкл
+  aqua glass [on|off|toggle|status] «жидкое стекло»: прозрачные фоны + блик на кромке
   aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
   aqua startup-wallpaper      автозапуск обоев (niri)
 
@@ -35,6 +36,7 @@ STATE = CFG / "state.json"
 SETTINGS = CFG / "settings.conf"
 SETTINGS_DEFAULTS = {
     "blur": "on",
+    "glass": "on",
     "blur_passes": "3",
     "blur_offset": "3.0",
     "blur_noise": "0.02",
@@ -124,6 +126,11 @@ def tokens(theme):
         for k in ("bar_bg", "fz_bg", "mk_bg"):
             if theme.get(k + "_blur"):
                 d[k] = theme[k + "_blur"]
+    if st.get("glass", "off") == "on":
+        # Liquid Glass: сильно прозрачные «стеклянные» фоны + светлая кромка-блик
+        for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border", "bar_highlight"):
+            if theme.get(k + "_glass"):
+                d[k] = theme[k + "_glass"]
     return d
 
 
@@ -578,6 +585,20 @@ def main(argv):
         else:
             print(f"blur: {st.get('blur', 'on')} (passes {st['blur_passes']}, offset {st['blur_offset']}, "
                   f"noise {st['blur_noise']}, saturation {st['blur_saturation']})")
+    elif cmd == "glass":
+        st = read_settings()
+        arg = args[0] if args else "status"
+        if arg == "toggle":
+            arg = "off" if st.get("glass", "on") == "on" else "on"
+        if arg in ("on", "off"):
+            st["glass"] = arg
+            write_settings(st)
+            apply(read_state().get("theme") or "light", notify=True)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800",
+                            "Liquid glass " + ("on" if arg == "on" else "off")], capture_output=True)
+            print(f"glass: {arg}")
+        else:
+            print(f"glass: {st.get('glass', 'off')}")
     elif cmd == "setting":
         if len(args) != 2:
             die("aqua setting <key> <value>  (blur_passes, blur_offset, blur_noise, blur_saturation)")

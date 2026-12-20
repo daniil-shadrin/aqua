@@ -253,16 +253,26 @@ def set_volume(v):
 # --------------------------------------------------------------------- css ---
 def build_css(t, st):
     blur = st.get("blur", "on") == "on"
-    bg = t.get("mk_bg_blur") if (blur and t.get("mk_bg_blur")) else t.get("mk_bg", "#f4f4f4f2")
-    border = rgba(t.get("mk_border", "#c8cbd2a6"))
+    glass = st.get("glass", "off") == "on"
+    if glass and t.get("mk_bg_glass"):
+        bg = t["mk_bg_glass"]
+    elif blur and t.get("mk_bg_blur"):
+        bg = t["mk_bg_blur"]
+    else:
+        bg = t.get("mk_bg", "#f4f4f4f2")
+    border = rgba(t.get("mk_border_glass", "#ffffffcc") if glass else t.get("mk_border", "#c8cbd2a6"))
     ink = hexrgb(t.get("ink", "#1d1e20"))
     sub = hexrgb(t.get("ink_secondary", "#6e6e73"))
     acc = hexrgb(t.get("accent", "#0075e8"))
     dot_bg = rgba(t.get("dot_bg", ink))
     track = rgba(ink, 0.20)
     dark = t.get("name", "light") == "dark"
-    tile_bg = "rgba(255,255,255,0.075)" if dark else "rgba(255,255,255,0.62)"
-    rim = "rgba(255,255,255,0.10)" if dark else "rgba(255,255,255,0.75)"
+    if glass:
+        tile_bg = "rgba(255,255,255,0.06)" if dark else "rgba(255,255,255,0.45)"
+        rim = "rgba(255,255,255,0.16)" if dark else "rgba(255,255,255,0.85)"
+    else:
+        tile_bg = "rgba(255,255,255,0.075)" if dark else "rgba(255,255,255,0.62)"
+        rim = "rgba(255,255,255,0.10)" if dark else "rgba(255,255,255,0.75)"
     return f"""
 window {{ background: transparent; }}
 .pill {{ border-radius: 999px; background: {dot_bg}; }}
