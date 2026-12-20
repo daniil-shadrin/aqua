@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""aqua — macOS-style desktop theme engine (Arch + niri + waybar + fuzzel + mako).
+
+Usage:
+  aqua apply <theme>          применить тему (light / dark)
+  aqua toggle                 переключить light <-> dark
+  aqua next                   следующая тема по кругу
+  aqua list                   список тем
+  aqua current                текущая тема и обои
+  aqua reload                 перечитать текущую тему
+  aqua gen-wallpaper [theme]  перегенерировать обои
+  aqua blur [on|off|toggle|status]  размытие (niri background-effect) вкл/выкл
+  aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
+  aqua startup-wallpaper      автозапуск обоев (niri)
+
+Темы — ~/.config/aqua/themes/<name>.conf (key=value),
+шаблоны — ~/.config/aqua/templates/* ({{key}}).
+Все конфиги в ~/.config, которые пишет движок, генерируемые.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CFG = HOME / ".config/aqua"
+THEMES = CFG / "themes"
+TEMPLATES = CFG / "templates"
+STATE = CFG / "state.json"
+SETTINGS = CFG / "settings.conf"
+SETTINGS_DEFAULTS = {
+    "blur": "on",
+    "blur_passes": "3",
+    "blur_offset": "3.0",
+    "blur_noise": "0.02",
+    "blur_saturation": "1.5",
+}
+WALLPAPERS = HOME / ".local/share/wallpapers"
+
+TARGETS = [
+    ("waybar.jsonc", HOME / ".config/waybar/config.jsonc"),
+    ("waybar.css", HOME / ".config/waybar/style.css"),
+    ("fuzzel.ini", HOME / ".config/fuzzel/fuzzel.ini"),
+    ("mako.conf", HOME / ".config/mako/config"),
+    ("alacritty.toml.tmpl", HOME / ".config/alacritty/themes/aqua.toml"),
+    ("gtk.css", HOME / ".config/gtk-3.0/gtk.css"),
+    ("swaylock.conf", HOME / ".config/swaylock/config"),
+]
+
+GTK4_CSS = HOME / ".config/gtk-4.0/gtk.css"
+NIRI_CONFIG = HOME / ".config/niri/config.kdl"
+NIRI_START = "    // >>> aqua (managed by ~/.config/aqua/bin/aqua)"
+NIRI_END = "    // <<< aqua"
+EFFECT_START = "// >>> aqua effects (managed by ~/.config/aqua/bin/aqua)"
+EFFECT_END = "// <<< aqua effects"
+OLD_START = "    // >>> nocturne colors"
+OLD_END = "    // <<< nocturne colors"
+
+PLACEHOLDER = re.compile(r"\{\{([a-z0-9_]+)\}\}")
+
+
+def die(msg, code=1):
+    print(f"aqua: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+# ------------------------------------------------------------------ themes ---
+def load_theme(name):
+    path = THEMES / f"{name}.conf"
+    if not path.exists():
+        die(f"нет темы «{name}» (есть: {', '.join(theme_names())})")
+    data = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+            v = v[1:-1]
+        data[k] = v
+    for req in ("name", "ink", "accent", "surface", "border_inactive", "error"):
+        if req not in data:
+            die(f"{path}: отсутствует «{req}»")
+    return data
+
+
+def theme_names():
+    return sorted(p.stem for p in THEMES.glob("*.conf"))
+
+
+def hex2rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def rgb2hex(rgb):
+    return "#%02X%02X%02X" % tuple(max(0, min(255, round(c))) for c in rgb)
+
+
+def mix(a, b, t):
+    ra, ga, ba = hex2rgb(a)
+    rb, gb, bb = hex2rgb(b)
+    return rgb2hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
+
+
+def tokens(theme):
+    d = dict(theme)
+    bg = d.get("term_bg", "#000000")
+    for k in ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"):
+        base = d.get(f"ansi_{k}", "#888888")
+        d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
+    d["sw_image"] = str(wallpaper_path(theme["name"]))
+    st = read_settings()
+    if st.get("blur", "on") == "on":
+        # при включённом размытии поверхности чуть прозрачнее (стекло)
+        for k in ("bar_bg", "fz_bg", "mk_bg"):
+            if theme.get(k + "_blur"):
+                d[k] = theme[k + "_blur"]
+    return d
+
+
+def render(text, vars_):
+    return PLACEHOLDER.sub(lambda m: vars_[m.group(1)] if m.group(1) in vars_ else m.group(0), text)
+
+
+def write_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            if path.read_text() == text:
+                return False
+        except OSError:
+            pass
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+    return True
+
+
+# ---------------------------------------------------------------- settings ---
+def read_settings():
+    data = dict(SETTINGS_DEFAULTS)
+    if SETTINGS.exists():
+        for line in SETTINGS.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            data[k.strip()] = v.strip().strip('"')
+    return data
+
+
+def write_settings(data):
+    lines = ["# aqua · настройки: blur=on|off — размытие niri; остальное — его параметры"]
+    for k in SETTINGS_DEFAULTS:
+        lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
+    write_atomic(SETTINGS, "\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------------- state ---
+def read_state():
+    try:
+        return json.loads(STATE.read_text())
+    except Exception:
+        return {}
+
+
+def write_state(**kw):
+    s = read_state()
+    s.update(kw)
+    write_atomic(STATE, json.dumps(s, ensure_ascii=False, indent=2) + "\n")
+
+
+# -------------------------------------------------------------------- niri ---
+def effects_block(vars_):
+    """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, уведомления, контрол-центр)."""
+    st = read_settings()
+    shadow = vars_.get("shadow_cool", "#00000047")
+
+    def layer_shadow(ns, radius, softness, spread, y):
+        return f"""layer-rule {{
+    match namespace="{ns}"
+
+    shadow {{
+        on
+        softness {softness}
+        spread {spread}
+        offset x=0 y={y}
+        color "{shadow}"
+    }}
+    geometry-corner-radius {radius}
+}}"""
+
+    base = "\n\n".join([
+        f"""overview {{
+    backdrop-color "{vars_.get("niri_bg", "#0a0d1a")}"
+}}""",
+        f"""window-rule {{
+    geometry-corner-radius {vars_.get("niri_radius", "22")}
+    clip-to-geometry true
+}}""",
+        layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
+        layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
+        layer_shadow("^aqua-cc$", "26", 40, 8, 14),
+    ])
+    if st.get("blur", "on") != "on":
+        return "blur {\n    off\n}\n\n" + base
+
+    def blur_rule(ns, xray_false=True):
+        xr = "\n        xray false" if xray_false else ""
+        return f"""layer-rule {{
+    match namespace="{ns}"
+
+    background-effect {{
+        blur true{xr}
+    }}
+}}"""
+
+    return f"""blur {{
+    passes {st['blur_passes']}
+    offset {st['blur_offset']}
+    noise {st['blur_noise']}
+    saturation {st['blur_saturation']}
+}}
+
+{blur_rule('^waybar$', False)}
+
+{blur_rule('^launcher$')}
+
+{blur_rule('^notifications$')}
+
+{blur_rule('^aqua-cc$')}
+
+window-rule {{
+    match app-id="^Alacritty$"
+
+    background-effect {{
+        blur true
+    }}
+}}
+
+{base}"""
+
+
+def render_niri(vars_):
+    block = render((TEMPLATES / "niri-layout.kdl").read_text(), vars_).rstrip("\n")
+    block = "    " + block.lstrip()
+
+    src = NIRI_CONFIG.read_text()
+    if NIRI_START not in src:
+        # разовая миграция со старых маркеров
+        if OLD_START in src and OLD_END in src:
+            head, rest = src.split(OLD_START, 1)
+            _, tail = rest.split(OLD_END, 1)
+            src = head + NIRI_START + "\n" + NIRI_END + tail
+        else:
+            die(f"в {NIRI_CONFIG} нет маркеров aqua")
+
+    head, rest = src.split(NIRI_START, 1)
+    _, tail = rest.rsplit(NIRI_END, 1)
+    head = head.rstrip(" \t")
+    if not head.endswith("\n"):
+        head += "\n"
+    tail = "\n" + tail.lstrip("\n")
+    new = head + NIRI_START + "\n" + block + "\n" + NIRI_END + tail
+
+    # блок эффектов (blur + layer/window rules) — top-level
+    if EFFECT_START not in new or EFFECT_END not in new:
+        die(f"в {NIRI_CONFIG} нет маркеров aqua effects")
+    ehead, erest = new.split(EFFECT_START, 1)
+    _, etail = erest.rsplit(EFFECT_END, 1)
+    ehead = ehead.rstrip("\n") + "\n\n"
+    etail = "\n" + etail.lstrip("\n")
+    new = ehead + EFFECT_START + "\n" + effects_block(vars_) + "\n" + EFFECT_END + etail
+    if not new.endswith("\n"):
+        new += "\n"
+    if new == src:
+        return False
+
+    probe = NIRI_CONFIG.with_name(".aqua-probe.kdl")
+    probe.write_text(new)
+    try:
+        r = subprocess.run(["niri", "validate", "-c", str(probe)], capture_output=True, text=True)
+    finally:
+        probe.unlink(missing_ok=True)
+    if r.returncode != 0:
+        die("niri validate не прошёл, конфиг не изменён:\n" + (r.stderr or r.stdout)[:800])
+    write_atomic(NIRI_CONFIG, new)
+    return True
+
+
+# --------------------------------------------------------------- wallpaper ---
+def wallpaper_path(theme_name):
+    return WALLPAPERS / f"aqua-{theme_name}-1920x1200.png"
+
+
+def wall_sig(theme):
+    keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_ribbons", "wall_blur", "wall_grain", "wall_seed")
+    return hashlib.sha1("|".join(theme.get(k, "") for k in keys).encode()).hexdigest()[:16]
+
+
+def _parse_stops(spec):
+    stops, cols = [], []
+    for item in spec.split(","):
+        pos, hexv = item.split(":")
+        stops.append(float(pos))
+        cols.append(hex2rgb(hexv))
+    return stops, cols
+
+
+def _parse_glow(spec):
+    cx, cy, rx, ry, strength, hexv = spec.split(",")
+    return (float(cx), float(cy), float(rx), float(ry), float(strength), hex2rgb(hexv))
+
+
+def gen_wallpaper(theme, force=False):
+    """Рецепт обоев темы: вертикальный градиент + мягкие радиальные засветки + блюр + зерно."""
+    name = theme["name"]
+    path = wallpaper_path(name)
+    sig_file = path.with_suffix(".sig")
+    sig = wall_sig(theme)
+    if not force and path.exists() and sig_file.exists() and sig_file.read_text().strip() == sig:
+        return path
+
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    W, H = 1920, 1200
+    y = np.linspace(0.0, 1.0, H)[:, None]
+    x = np.linspace(0.0, 1.0, W)[None, :]
+
+    stops, cols = _parse_stops(theme["wall_stops"])
+    stops = np.array(stops)
+    colors = np.array(cols, dtype=float)
+    seamless = theme.get("wall_seamless", "0") == "1"
+    if seamless:
+        # вертикально-бесшовный вариант: фон «зациклен» (верх = низ, плавно через косинус)
+        t_loop = 0.5 - 0.5 * np.cos(2 * np.pi * y)
+        base = np.stack([np.interp(t_loop[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1)
+    else:
+        base = np.stack([np.interp(y[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1)
+    base = np.broadcast_to(base[:, None, :], (H, W, 3)).copy()
+
+    for glow_key in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
+        if not theme.get(glow_key):
+            continue
+        cx, cy, rx, ry, strength, col = _parse_glow(theme[glow_key])
+        ddy = ((y - cy + 0.5) % 1.0) - 0.5 if seamless else (y - cy)
+        g = np.exp(-(((x - cx) / rx) ** 2 + (ddy / ry) ** 2)) * strength
+        base = base * (1 - g[..., None]) + np.array(col, dtype=float) * g[..., None]
+
+    if theme.get("wall_style") == "ribbons":
+        # «ленты» в духе обоев macOS: синусоидальные цветные полосы поверх базового градиента
+        for spec in filter(None, (theme.get("wall_ribbons") or "").split(";")):
+            parts = spec.split(",")
+            y0, amp, freq, phase, thick, strength = (float(v) for v in parts[:6])
+            col = hex2rgb(parts[6])
+            yc = (y0 + amp * np.sin(2 * np.pi * freq * x + phase)
+                  + 0.35 * amp * np.sin(2 * np.pi * freq * 2.3 * x + phase * 1.7))
+            dy = y - yc
+            if seamless:
+                dy = ((dy + 0.5) % 1.0) - 0.5
+            mask = np.exp(-((dy / thick) ** 2)) * strength
+            base = base * (1 - mask[..., None]) + np.array(col, dtype=float) * mask[..., None]
+
+    blur = float(theme.get("wall_blur", "0"))
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+    if blur > 0 and seamless:
+        # бесшовный блюр: тайлим 3×3, блюрим и берём центр (иначе край кадра размывается
+        # с отражением границы и верх/низ перестают совпадать)
+        big = Image.new("RGB", (W * 3, H * 3))
+        for iy in range(3):
+            for ix in range(3):
+                big.paste(img, (ix * W, iy * H))
+        big = big.filter(ImageFilter.GaussianBlur(blur))
+        img = big.crop((W, H, W * 2, H * 2))
+    elif blur > 0:
+        img = img.filter(ImageFilter.GaussianBlur(blur))
+
+    grain = float(theme.get("wall_grain", "0"))
+    seed = int(theme.get("wall_seed", "42"))
+    arr = np.asarray(img, dtype=float)
+    if grain > 0:
+        rng = np.random.default_rng(seed)
+        arr = arr + rng.normal(0, grain, (H, W, 1))
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(path)
+    sig_file.write_text(sig)
+    return path
+
+
+def wallpaper_daemon():
+    for name in ("awww", "swww"):
+        if shutil.which(name):
+            return name
+    return None
+
+
+def set_wallpaper(path):
+    path = Path(path)
+    daemon = wallpaper_daemon()
+    if daemon:
+        if subprocess.run(["pgrep", "-x", f"{daemon}-daemon"], capture_output=True).returncode != 0:
+            subprocess.Popen([f"{daemon}-daemon"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(40):
+                if subprocess.run(["pgrep", "-x", f"{daemon}-daemon"], capture_output=True).returncode == 0:
+                    break
+                time.sleep(0.05)
+        r = subprocess.run([daemon, "img", str(path), "--transition-type", "fade",
+                            "--transition-duration", "0.5", "--transition-fps", "30"],
+                           capture_output=True)
+        if r.returncode == 0:
+            for pid in subprocess.run(["pgrep", "-x", "swaybg"], capture_output=True, text=True).stdout.split():
+                try:
+                    os.kill(int(pid), 15)
+                except (OSError, ValueError):
+                    pass
+            write_state(wallpaper=str(path))
+            return
+    old = subprocess.run(["pgrep", "-x", "swaybg"], capture_output=True, text=True).stdout.split()
+    subprocess.run(["niri", "msg", "action", "spawn", "--", "swaybg", "-i", str(path), "-m", "fill"],
+                   capture_output=True)
+    if old:
+        time.sleep(0.25)
+        for pid in old:
+            try:
+                os.kill(int(pid), 15)
+            except (OSError, ValueError):
+                pass
+    write_state(wallpaper=str(path))
+
+
+def startup_wallpaper():
+    path = read_state().get("wallpaper") or ""
+    if not path or not Path(path).exists():
+        name = read_state().get("theme") or (theme_names()[0] if theme_names() else "light")
+        try:
+            path = str(gen_wallpaper(load_theme(name)))
+        except SystemExit:
+            return
+    set_wallpaper(path)
+
+
+# ------------------------------------------------------------------ reload ---
+def ensure_cc():
+    """Запустить апплет-контрол-центр aqua-cc, если ещё не запущен."""
+    exe = CFG / "bin/aqua-cc"
+    if not exe.exists():
+        return
+    r = subprocess.run(["pgrep", "-f", str(exe)], capture_output=True)
+    if r.returncode != 0:
+        subprocess.Popen([str(exe)], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def reload_apps(notify=True):
+    if subprocess.run(["pkill", "-USR2", "-x", "waybar"], capture_output=True).returncode != 0:
+        subprocess.run(["niri", "msg", "action", "spawn", "--", "waybar"], capture_output=True)
+    subprocess.run(["makoctl", "reload"], capture_output=True)
+    if notify:
+        subprocess.run(["notify-send", "-a", "aqua", "-t", "2500", "aqua", "Theme reloaded"],
+                       capture_output=True)
+
+
+# ------------------------------------------------------------------- apply ---
+def ensure_gtk4_symlink():
+    target = Path("../gtk-3.0/gtk.css")
+    try:
+        if GTK4_CSS.is_symlink():
+            if os.readlink(GTK4_CSS) != str(target):
+                GTK4_CSS.unlink()
+                GTK4_CSS.symlink_to(target)
+        elif GTK4_CSS.exists():
+            GTK4_CSS.unlink()
+            GTK4_CSS.symlink_to(target)
+        else:
+            GTK4_CSS.parent.mkdir(parents=True, exist_ok=True)
+            GTK4_CSS.symlink_to(target)
+    except OSError as e:
+        print(f"aqua: не смог сделать симлинк gtk-4.0/gtk.css: {e}", file=sys.stderr)
+
+
+def apply(name, wallpaper=True, notify=True):
+    theme = load_theme(name)
+    vars_ = tokens(theme)
+
+    changed = False
+    for tmpl, target in TARGETS:
+        text = render((TEMPLATES / tmpl).read_text(), vars_)
+        left = PLACEHOLDER.findall(text)
+        if left:
+            die(f"{tmpl}: не заполнены плейсхолдеры: {', '.join(sorted(set(left)))}")
+        changed |= write_atomic(target, text)
+
+    changed |= render_niri(vars_)
+    ensure_gtk4_symlink()
+    write_state(theme=theme["name"])
+
+    if wallpaper:
+        path = gen_wallpaper(theme)
+        if read_state().get("wallpaper") != str(path) or not Path(path).exists():
+            set_wallpaper(path)
+            changed = True
+
+    if changed:
+        reload_apps(notify=notify)
+    ensure_cc()
+    return theme
+
+
+def toggle():
+    cur = read_state().get("theme", "light")
+    names = theme_names()
+    target = "dark" if cur == "light" and "dark" in names else ("light" if "light" in names else names[0])
+    if target == cur:
+        notify = subprocess.run(["notify-send", "-a", "aqua", "aqua", "Нет второй темы"], capture_output=True)
+        print(f"aqua: тема {cur} — второй темы пока нет", file=sys.stderr)
+        return
+    th = apply(target)
+    print(f"aqua: {th.get('label', th['name'])}")
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, args = argv[1], argv[2:]
+
+    if cmd == "apply":
+        if not args:
+            die("укажите тему")
+        th = apply(args[0])
+        print(f"{th.get('label', th['name'])} ({th['accent']})")
+    elif cmd == "toggle":
+        toggle()
+    elif cmd == "next":
+        names = theme_names()
+        cur = read_state().get("theme")
+        i = names.index(cur) if cur in names else -1
+        th = apply(names[(i + 1) % len(names)])
+        print(f"{th.get('label', th['name'])}")
+    elif cmd == "list":
+        cur = read_state().get("theme")
+        for n in theme_names():
+            th = load_theme(n)
+            print(f"{'*' if n == cur else ' '} {n:8} {th['accent']}  {th.get('label', '')}")
+    elif cmd == "current":
+        s = read_state()
+        print(s.get("theme", "?"), s.get("wallpaper", ""))
+    elif cmd == "reload":
+        apply(read_state().get("theme") or "light", notify=False)
+        print("reloaded")
+    elif cmd == "gen-wallpaper":
+        name = args[0] if args else (read_state().get("theme") or "light")
+        print(gen_wallpaper(load_theme(name), force=True))
+    elif cmd == "blur":
+        st = read_settings()
+        arg = args[0] if args else "status"
+        if arg == "toggle":
+            arg = "off" if st.get("blur", "on") == "on" else "on"
+        if arg in ("on", "off"):
+            st["blur"] = arg
+            write_settings(st)
+            apply(read_state().get("theme") or "light", notify=True)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800",
+                            "Blur " + ("on" if arg == "on" else "off")], capture_output=True)
+            print(f"blur: {arg}")
+        else:
+            print(f"blur: {st.get('blur', 'on')} (passes {st['blur_passes']}, offset {st['blur_offset']}, "
+                  f"noise {st['blur_noise']}, saturation {st['blur_saturation']})")
+    elif cmd == "setting":
+        if len(args) != 2:
+            die("aqua setting <key> <value>  (blur_passes, blur_offset, blur_noise, blur_saturation)")
+        k, v = args
+        if k not in SETTINGS_DEFAULTS or k == "blur":
+            die(f"неизвестная настройка «{k}»")
+        st = read_settings()
+        st[k] = v
+        write_settings(st)
+        render_niri(tokens(load_theme(read_state().get("theme") or "light")))
+        print(f"{k} = {v}")
+    elif cmd == "startup-wallpaper":
+        startup_wallpaper()
+    else:
+        die(f"неизвестная команда «{cmd}» (см. --help)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

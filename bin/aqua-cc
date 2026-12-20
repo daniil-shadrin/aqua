@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+"""aqua-cc — control center for the aqua desktop (waybar).
+
+  * round pill button (sun / moon) at the right end of the waybar;
+  * hover → popover with Wi-Fi, battery and a draggable volume slider;
+  * click → aqua toggle (light ↔ dark).
+
+Two layer-shell windows: "aqua-pill" (26×26 over the waybar spacer) and
+"aqua-cc" (the popover). Colours come from ~/.config/aqua/themes/<current>.conf,
+so the applet follows theme switches by itself (watches state.json).
+Debug: AQUA_CC_SHOW=1 shows the panel immediately (for screenshots).
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+HOME = Path.home()
+CFG = HOME / ".config/aqua"
+LOCK = CFG / ".cc.lock"
+LOG = HOME / ".cache/aqua-cc.log"
+
+
+def log(*a):
+    try:
+        if LOG.exists() and LOG.stat().st_size > 65536:
+            LOG.write_text("")
+        with open(LOG, "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {time.time() % 1000:7.3f} " + " ".join(str(x) for x in a) + "\n")
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ config ---
+def read_theme():
+    name = "light"
+    try:
+        name = json.loads((CFG / "state.json").read_text()).get("theme", "light")
+    except Exception:
+        pass
+    t = {"name": name}
+    p = CFG / "themes" / f"{name}.conf"
+    if p.exists():
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                v = v[1:-1]
+            t[k.strip()] = v
+    return t
+
+
+def read_settings():
+    d = {"blur": "on"}
+    p = CFG / "settings.conf"
+    if p.exists():
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                d[k.strip()] = v.strip()
+    return d
+
+
+def rgba(hexstr, alpha=None):
+    """'#f4f4f4f2' / '#c8cbd2' -> 'rgba(r,g,b,a)'."""
+    h = str(hexstr).strip()
+    if h.startswith(("rgb(", "rgba(")):
+        return h
+    h = h.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if len(h) < 6:
+        return "rgba(0,0,0,0.5)"
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    a = int(h[6:8], 16) / 255 if len(h) >= 8 else 1.0
+    if alpha is not None:
+        a = alpha
+    return f"rgba({r},{g},{b},{a:.3f})"
+
+
+def hexrgb(hexstr):
+    h = str(hexstr).strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return "#" + h[:6]
+
+
+# ------------------------------------------------------------------- icons ---
+def _svg(body, size=20, vb="0 0 24 24"):
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
+        f'viewBox="{vb}">{body}</svg>'
+    )
+
+
+def svg_pixbuf(svg):
+    loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+    loader.write(svg.encode())
+    loader.close()
+    return loader.get_pixbuf()
+
+
+def icon_wifi(c, off=False):
+    if off:
+        body = (
+            f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M2.5 2.5l19 19"/><path d="M5 12.55a11 11 0 0 1 5.1-2.66"/>'
+            '<path d="M13.7 10.05a11 11 0 0 1 5.3 2.5"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>'
+            f'<circle cx="12" cy="19.5" r="1" fill="{c}" stroke="none"/></g>'
+        )
+    else:
+        body = (
+            f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>'
+            f'<circle cx="12" cy="19.5" r="1" fill="{c}" stroke="none"/></g>'
+        )
+    return _svg(body)
+
+
+def icon_battery(c, level):
+    w = max(1.0, 11.0 * max(0.0, min(1.0, level)))
+    body = (
+        f'<g fill="none" stroke="{c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="10" x2="22" y2="14"/>'
+        f'<rect x="4.5" y="9.5" width="{w:.1f}" height="5" rx="0.8" fill="{c}" stroke="none"/></g>'
+    )
+    return _svg(body)
+
+
+def icon_volume(c, level, muted=False):
+    if muted or level <= 0.005:
+        waves = '<path d="M16 9l5 6"/><path d="M21 9l-5 6"/>'
+    elif level < 0.5:
+        waves = '<path d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/>'
+    else:
+        waves = '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/>'
+    body = (
+        f'<g fill="none" stroke="{c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
+        f'<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>{waves}</g>'
+    )
+    return _svg(body)
+
+
+def icon_pill(t):
+    fg = hexrgb(t.get("dot_fg", "#ffffff"))
+    if t.get("cc_icon", "sun") == "moon":
+        body = f'<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="{fg}"/>'
+    else:
+        body = (
+            f'<g fill="none" stroke="{fg}" stroke-width="2.4" stroke-linecap="round">'
+            f'<circle cx="12" cy="12" r="3.6" fill="{fg}" stroke="none"/>'
+            '<line x1="12" y1="2.5" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="21.5"/>'
+            '<line x1="2.5" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="21.5" y2="12"/>'
+            '<line x1="5.3" y1="5.3" x2="7.4" y2="7.4"/><line x1="16.6" y1="16.6" x2="18.7" y2="18.7"/>'
+            '<line x1="5.3" y1="18.7" x2="7.4" y2="16.6"/><line x1="16.6" y1="7.4" x2="18.7" y2="5.3"/></g>'
+        )
+    return _svg(body, size=12)
+
+
+# ------------------------------------------------------------------ system ---
+def read_battery():
+    for d in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        try:
+            cap = int((d / "capacity").read_text().strip())
+            status = (d / "status").read_text().strip()
+            return cap, status
+        except Exception:
+            continue
+    return None, None
+
+
+def _nm_split(line):
+    out, cur, esc = [], "", False
+    for ch in line:
+        if esc:
+            cur += ch
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+
+def read_net():
+    """-> (is_wifi, connected, title, detail)"""
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL", "dev", "wifi"],
+            capture_output=True, text=True, timeout=3,
+        ).stdout
+        for line in out.splitlines():
+            p = _nm_split(line)
+            if len(p) >= 3 and p[0].strip() == "*":
+                return True, True, (p[1].strip() or "Hidden network"), f"{p[2].strip()}%"
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev"],
+            capture_output=True, text=True, timeout=3,
+        ).stdout
+        for line in out.splitlines():
+            p = _nm_split(line)
+            if len(p) >= 3 and p[0] == "ethernet" and p[1] == "connected":
+                return False, True, p[2] or "Ethernet", "connected"
+    except Exception:
+        pass
+    return True, False, "Disconnected", "offline"
+
+
+def read_volume():
+    try:
+        out = subprocess.run(
+            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+            capture_output=True, text=True, timeout=2,
+        ).stdout
+        m = re.search(r"Volume:\s*([0-9.]+)", out)
+        vol = float(m.group(1)) if m else 0.0
+        return vol, "[MUTED]" in out
+    except Exception:
+        return 0.0, False
+
+
+def set_volume(v):
+    v = max(0.0, min(1.0, v))
+    subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v:.2f}"], capture_output=True)
+    if v > 0:
+        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True)
+
+
+# --------------------------------------------------------------------- css ---
+def build_css(t, st):
+    blur = st.get("blur", "on") == "on"
+    bg = t.get("mk_bg_blur") if (blur and t.get("mk_bg_blur")) else t.get("mk_bg", "#f4f4f4f2")
+    border = rgba(t.get("mk_border", "#c8cbd2a6"))
+    ink = hexrgb(t.get("ink", "#1d1e20"))
+    sub = hexrgb(t.get("ink_secondary", "#6e6e73"))
+    acc = hexrgb(t.get("accent", "#0075e8"))
+    dot_bg = rgba(t.get("dot_bg", ink))
+    track = rgba(ink, 0.20)
+    dark = t.get("name", "light") == "dark"
+    tile_bg = "rgba(255,255,255,0.075)" if dark else "rgba(255,255,255,0.62)"
+    rim = "rgba(255,255,255,0.10)" if dark else "rgba(255,255,255,0.75)"
+    return f"""
+window {{ background: transparent; }}
+.pill {{ border-radius: 999px; background: {dot_bg}; }}
+.pill.hover {{ background: {acc}; }}
+.panel {{ background: {rgba(bg)}; border: 1px solid {border}; border-radius: 26px; padding: 12px;
+          box-shadow: inset 0 1px 0 {rim}; }}
+.tile {{ background: {tile_bg}; border-radius: 18px; padding: 10px 12px; }}
+.sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
+.value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
+scale {{ padding: 0; }}
+scale trough {{ min-height: 8px; border-radius: 4px; background: {track}; border: none; }}
+scale highlight {{ min-height: 8px; border-radius: 4px; background: {acc}; }}
+scale slider {{ min-width: 20px; min-height: 20px; border-radius: 999px; background: #ffffff;
+                box-shadow: 0 1px 4px rgba(0,0,0,0.30); margin: -6px 0; border: none; }}
+"""
+
+
+# ------------------------------------------------------------------- applet ---
+def layer_window(namespace, width, height, mt, mr, layer_above=True):
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_app_paintable(True)
+    vis = win.get_screen().get_rgba_visual()
+    if vis:
+        win.set_visual(vis)
+    win.set_decorated(False)
+    win.set_resizable(False)
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, namespace)
+    GtkLayerShell.set_layer(
+        win, GtkLayerShell.Layer.OVERLAY if layer_above else GtkLayerShell.Layer.TOP
+    )
+    for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.RIGHT):
+        GtkLayerShell.set_anchor(win, edge, True)
+    GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, mt)
+    GtkLayerShell.set_margin(win, GtkLayerShell.Edge.RIGHT, mr)
+    GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+    GtkLayerShell.set_exclusive_zone(win, -1)
+    if width and height:
+        win.set_size_request(width, height)
+    return win
+
+
+class Indicator:
+    def __init__(self):
+        self.theme = read_theme()
+        self.settings = read_settings()
+        self.provider = None
+        self.pill_hover = False
+        self.panel_hover = False
+        self.hide_src = None
+        self.updating = False
+        self.interacting = False
+        self.state_sig = self._sig()
+        self.icons = {}
+        self._reading = False
+        self._pending_vol = None
+        self._vol_timer = 0
+        self._vol_cat = None
+        self._cur_bat = None
+        self._cur_wifi = None
+        self.vol_muted = False
+
+        self.build_pill()
+        self.build_panel()
+        self.apply_theme()
+
+        self.pill_win.show_all()
+        self.panel_win.hide()
+        GLib.timeout_add(1000, self.watch)
+        GLib.timeout_add(2000, self.tick)
+        if os.environ.get("AQUA_CC_SHOW"):
+            self.show_panel()
+            if os.environ.get("AQUA_CC_SHOW_VALUE"):
+                try:
+                    self.scale.set_value(float(os.environ["AQUA_CC_SHOW_VALUE"]))
+                except ValueError:
+                    pass
+
+    # --- theme -------------------------------------------------------------
+    def _sig(self):
+        sig = []
+        for f in (CFG / "state.json", CFG / "settings.conf"):
+            try:
+                sig.append(f.stat().st_mtime_ns)
+            except OSError:
+                sig.append(0)
+        return tuple(sig)
+
+    def apply_theme(self):
+        t = self.theme
+        st = self.settings
+        css = build_css(t, st)
+        if self.provider:
+            Gtk.StyleContext.remove_provider_for_screen(
+                Gdk.Screen.get_default(), self.provider
+            )
+        self.provider = Gtk.CssProvider()
+        self.provider.load_from_data(css.encode())
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(),
+            self.provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+        self._build_icons()
+        self.pill_img.set_from_pixbuf(self.icons["pill"])
+        self.refresh()
+
+    def _build_icons(self):
+        """Один раз растрируем SVG-иконки под текущую тему (не парсим SVG на каждом кадре)."""
+        ink = hexrgb(self.theme.get("ink", "#1d1e20"))
+        self.icons = {
+            "pill": svg_pixbuf(icon_pill(self.theme)),
+            "wifi_on": svg_pixbuf(icon_wifi(ink)),
+            "wifi_off": svg_pixbuf(icon_wifi(ink, off=True)),
+            "vol_mute": svg_pixbuf(icon_volume(ink, 0.0, muted=True)),
+            "vol_low": svg_pixbuf(icon_volume(ink, 0.3)),
+            "vol_high": svg_pixbuf(icon_volume(ink, 0.8)),
+            "bat": {},
+        }
+        self._vol_cat = None
+        self._cur_bat = None
+        self._cur_wifi = None
+
+    def tick(self):
+        if self.panel_win.get_visible():
+            self.refresh()
+        return True
+
+    def watch(self):
+        sig = self._sig()
+        if sig != self.state_sig:
+            self.state_sig = sig
+            self.theme = read_theme()
+            self.settings = read_settings()
+            self.apply_theme()
+        return True
+
+    # --- widgets -----------------------------------------------------------
+    def build_pill(self):
+        self.pill_win = layer_window("aqua-pill", 26, 26, 14, 23)
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        ev.add_events(
+            Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.BUTTON_PRESS_MASK
+        )
+        self.pill = Gtk.Box()
+        self.pill.get_style_context().add_class("pill")
+        self.pill.set_size_request(18, 18)
+        self.pill.set_halign(Gtk.Align.CENTER)
+        self.pill.set_valign(Gtk.Align.CENTER)
+        self.pill_img = Gtk.Image()
+        self.pill.pack_start(self.pill_img, True, True, 0)
+        ev.add(self.pill)
+        self.pill_win.add(ev)
+
+        ev.connect("enter-notify-event", self.on_pill_enter)
+        ev.connect("leave-notify-event", self.on_pill_leave)
+        ev.connect("button-press-event", self.on_pill_click)
+
+    def _row(self, title):
+        box = Gtk.Box(spacing=12)
+        icon = Gtk.Image()
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        t = Gtk.Label(label=title)
+        t.get_style_context().add_class("sub")
+        t.set_xalign(0)
+        v = Gtk.Label(label="…")
+        v.get_style_context().add_class("value")
+        v.set_xalign(0)
+        texts.pack_start(t, False, False, 0)
+        texts.pack_start(v, False, False, 0)
+        box.pack_start(icon, False, False, 0)
+        box.pack_start(texts, True, True, 0)
+        return box, icon, v
+
+    def build_panel(self):
+        self.panel_win = layer_window("aqua-cc", 0, 0, 52, 26)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer.get_style_context().add_class("panel")
+        outer.set_size_request(300, -1)
+
+        self.wifi_row, self.wifi_icon, self.wifi_val = self._row("Wi-Fi")
+        self.bat_row, self.bat_icon, self.bat_val = self._row("Battery")
+
+        status_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        status_tile.get_style_context().add_class("tile")
+        status_tile.pack_start(self.wifi_row, False, False, 0)
+        status_tile.pack_start(self.bat_row, False, False, 0)
+
+        vol_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        vol_tile.get_style_context().add_class("tile")
+
+        vol_head = Gtk.Box()
+        vl = Gtk.Label(label="Volume")
+        vl.get_style_context().add_class("sub")
+        vl.set_xalign(0)
+        self.vol_val = Gtk.Label(label="0%")
+        self.vol_val.get_style_context().add_class("value")
+        self.vol_val.set_xalign(1)
+        vol_head.pack_start(vl, False, False, 0)
+        vol_head.pack_end(self.vol_val, False, False, 0)
+        vol_tile.pack_start(vol_head, False, False, 0)
+
+        vol_row = Gtk.Box(spacing=14)
+        self.vol_icon = Gtk.Image()
+        self.vol_icon.set_valign(Gtk.Align.CENTER)
+        self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.scale.set_draw_value(False)
+        self.scale.set_size_request(206, -1)
+        self.scale.set_hexpand(True)
+        self.scale.set_margin_start(4)
+        self.scale.set_margin_end(4)
+        self.scale.connect("value-changed", self.on_volume_changed)
+        self.scale.add_events(
+            Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
+        self.scale.connect("enter-notify-event", self.on_panel_enter)
+        self.scale.connect("leave-notify-event", self.on_panel_leave)
+        self.scale.connect("motion-notify-event", self.on_panel_enter)
+        self.scale.connect("button-press-event", self.on_scale_press)
+        self.scale.connect("button-release-event", self.on_scale_release)
+        vol_row.pack_start(self.vol_icon, False, False, 0)
+        vol_row.pack_start(self.scale, True, True, 0)
+        vol_tile.pack_start(vol_row, False, False, 0)
+
+        outer.pack_start(status_tile, False, False, 0)
+        outer.pack_start(vol_tile, False, False, 0)
+
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        ev.add_events(
+            Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
+        ev.connect("enter-notify-event", self.on_panel_enter)
+        ev.connect("leave-notify-event", self.on_panel_leave)
+        ev.connect("motion-notify-event", self.on_panel_enter)
+        ev.add(outer)
+        self.panel_win.add(ev)
+        self.panel_ev = ev
+
+    # --- data --------------------------------------------------------------
+    def refresh(self, *_):
+        """Сбор данных (nmcli/wpctl/sysfs) — в фоне, чтобы не блокировать GTK-цикл."""
+        if self._reading:
+            return False
+        self._reading = True
+        threading.Thread(target=self._gather, daemon=True).start()
+        return False
+
+    def _gather(self):
+        try:
+            cap, status = read_battery()
+            net = read_net()
+            vol, muted = read_volume()
+        except Exception:
+            cap, status, net, vol, muted = None, None, (True, False, "Disconnected", "offline"), 0.0, False
+        GLib.idle_add(self._apply_data, cap, status, net, vol, muted)
+
+    def _apply_data(self, cap, status, net, vol, muted):
+        self._reading = False
+        ink = hexrgb(self.theme.get("ink", "#1d1e20"))
+
+        if self._cur_bat != (cap, status):
+            self._cur_bat = (cap, status)
+            if cap is None:
+                self.bat_val.set_label("No battery")
+                self.bat_icon.set_from_pixbuf(self._bat_icon(ink, 0))
+            else:
+                self.bat_val.set_label(f"{cap}% · {status}")
+                self.bat_icon.set_from_pixbuf(self._bat_icon(ink, cap))
+
+        key = (net[1], net[2], net[3])
+        if self._cur_wifi != key:
+            self._cur_wifi = key
+            _, connected, title, detail = net
+            self.wifi_val.set_label(f"{title} · {detail}" if detail else title)
+            self.wifi_icon.set_from_pixbuf(self.icons["wifi_on" if connected else "wifi_off"])
+
+        self.vol_muted = muted
+        if not self.interacting:
+            pct = round(vol * 100)
+            self.updating = True
+            if int(round(self.scale.get_value())) != pct:
+                self.scale.set_value(pct)
+            self.updating = False
+            self.vol_val.set_label(f"{pct}%")
+            self._set_vol_icon(pct, muted)
+        return False
+
+    def _bat_icon(self, ink, cap):
+        key = int(round(cap / 5.0) * 5)
+        cache = self.icons["bat"]
+        if key not in cache:
+            cache[key] = svg_pixbuf(icon_battery(ink, key / 100.0))
+        return cache[key]
+
+    def _set_vol_icon(self, pct, muted=None):
+        if muted is None:
+            muted = pct == 0
+        cat = "vol_mute" if (muted or pct == 0) else ("vol_low" if pct < 50 else "vol_high")
+        if cat != self._vol_cat:
+            self._vol_cat = cat
+            self.vol_icon.set_from_pixbuf(self.icons[cat])
+
+    def on_volume_changed(self, scale):
+        pct = int(round(scale.get_value()))
+        self.vol_val.set_label(f"{pct}%")
+        self._set_vol_icon(pct, muted=pct == 0)
+        if self.updating:
+            return
+        # не дёргаем wpctl на каждое событие перетаскивания: debounce 45 мс + асинхронный вызов
+        self._pending_vol = pct / 100.0
+        if not self._vol_timer:
+            self._vol_timer = GLib.timeout_add(45, self._flush_volume)
+
+    def _flush_volume(self):
+        self._vol_timer = 0
+        v = self._pending_vol
+        self._pending_vol = None
+        if v is None:
+            return False
+        subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v:.2f}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if v > 0 and self.vol_muted:
+            subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.vol_muted = False
+        return False
+
+    # --- hover / click -----------------------------------------------------
+    def show_panel(self):
+        log("show_panel")
+        self.refresh()
+        self.panel_win.show_all()
+
+    def schedule_hide(self):
+        if self.hide_src:
+            return
+
+        def check():
+            self.hide_src = None
+            log("hide-check pill=%s panel=%s drag=%s" % (self.pill_hover, self.panel_hover, self.interacting))
+            if not self.pill_hover and not self.panel_hover and not self.interacting:
+                log("hide")
+                self.panel_win.hide()
+            return False
+
+        self.hide_src = GLib.timeout_add(260, check)
+
+    def on_pill_enter(self, *_):
+        log("pill enter")
+        self.pill_hover = True
+        self.pill.get_style_context().add_class("hover")
+        self.show_panel()
+        return False
+
+    def on_pill_leave(self, *_):
+        log("pill leave")
+        self.pill_hover = False
+        self.pill.get_style_context().remove_class("hover")
+        self.schedule_hide()
+        return False
+
+    def on_panel_enter(self, *_):
+        if not self.panel_hover:
+            log("panel enter")
+        self.panel_hover = True
+        return False
+
+    def on_panel_leave(self, w, event=None):
+        # уход на дочерний виджет (GtkScale имеет своё под-окно) — это НЕ выход из панели
+        if (
+            event is not None
+            and w is getattr(self, "panel_ev", None)
+            and event.detail == Gdk.NotifyType.INFERIOR
+        ):
+            log("panel leave -> child (ignored)")
+            return False
+        log("panel leave")
+        self.panel_hover = False
+        self.schedule_hide()
+        return False
+
+    def on_scale_press(self, *_):
+        log("scale press")
+        self.interacting = True
+        return False
+
+    def on_scale_release(self, *_):
+        log("scale release")
+        self.interacting = False
+        if self._vol_timer:
+            GLib.source_remove(self._vol_timer)
+            self._flush_volume()
+        if not self.panel_hover and not self.pill_hover:
+            self.schedule_hide()
+        return False
+
+    def on_pill_click(self, _w, event):
+        if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 1:
+            self.panel_win.hide()
+            subprocess.Popen(
+                [str(HOME / ".local/bin/toggle-theme")],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        return False
+
+
+def main():
+    CFG.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("aqua-cc: already running", file=sys.stderr)
+        return 0
+    ind = Indicator()
+    ind.pill_win.connect("destroy", Gtk.main_quit)
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

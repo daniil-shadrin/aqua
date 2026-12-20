@@ -1,0 +1,3 @@
+#!/bin/sh
+# toggle aqua theme (light <-> dark) — вызывается кнопкой-солнцем в waybar
+exec "$HOME/.config/aqua/bin/aqua" toggle

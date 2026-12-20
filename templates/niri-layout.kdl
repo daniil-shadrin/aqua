@@ -1,0 +1,34 @@
+    gaps {{niri_gaps}}
+    background-color "{{niri_bg}}"
+
+    focus-ring {
+        off
+    }
+
+    border {
+        width 1
+        active-color "{{niri_border_active}}"
+        inactive-color "{{niri_border_inactive}}"
+        urgent-color "{{niri_border_urgent}}"
+    }
+
+    shadow {
+        on
+        softness {{niri_shadow_softness}}
+        spread {{niri_shadow_spread}}
+        offset x=0 y={{niri_shadow_y}}
+        color "{{niri_shadow_color}}"
+    }
+
+    tab-indicator {
+        width 4
+        gap 6
+        corner-radius 4
+        active-color "{{niri_tab_active}}"
+        inactive-color "{{niri_tab_inactive}}"
+        urgent-color "{{niri_border_urgent}}"
+    }
+
+    insert-hint {
+        color "{{niri_insert_hint}}"
+    }

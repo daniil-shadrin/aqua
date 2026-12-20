@@ -1,0 +1,50 @@
+// aqua · waybar — generated from themes/{{name}}.conf
+{
+    "layer": "top",
+    "position": "top",
+    "height": {{bar_height}},
+    "margin-top": {{bar_margin_top}},
+    "margin-left": {{bar_margin_left}},
+    "margin-right": {{bar_margin_right}},
+    "spacing": {{bar_spacing}},
+
+    "modules-left": ["niri/workspaces", "custom/sep", "niri/window"],
+    "modules-center": ["clock"],
+    "modules-right": ["tray", "custom/theme"],
+
+    "niri/workspaces": {
+        "format": "{index}",
+        "all-outputs": false
+    },
+
+    "niri/window": {
+        "format": "{title}",
+        "max-length": 48
+    },
+
+    "clock": {
+        "interval": 60,
+        "format": "{{clock_format}}",
+        "format-alt": "{{clock_format_alt}}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>"
+    },
+
+
+
+
+    "custom/sep": {
+        "format": " ",
+        "tooltip": false
+    },
+
+    "tray": {
+        "icon-size": 15,
+        "spacing": 8,
+        "show-passive-items": false
+    },
+
+    "custom/theme": {
+        "format": " ",
+        "tooltip": false
+    }
+}

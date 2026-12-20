@@ -1,0 +1,273 @@
+# aqua
+
+Новый интерфейс в стиле macOS для Arch Linux + niri (1920×1200 @1x).
+Дизайн — **niri-light** от Juice-1 (`design/light.html`, бриф `briefs/light.md`,
+генерация `gen_Rz8QIRtipecFuL722giKNnpO`). Старый nocturne не используется:
+движок, темы, шаблоны и обои — свои, с нуля.
+
+## Как устроено
+
+```
+themes/<theme>.conf ──► bin/aqua (рендер шаблонов) ──► ~/.config/waybar/config.jsonc + style.css
+   (key=value)            ({{key}})                   ~/.config/fuzzel/fuzzel.ini
+                                                      ~/.config/mako/config
+                                                      ~/.config/alacritty/themes/aqua.toml
+                                                      ~/.config/gtk-3.0/gtk.css
+                                                      ~/.config/gtk-4.0/gtk.css → симлинк на gtk-3.0
+                                                      ~/.config/swaylock/config
+                                                      ~/.config/niri/config.kdl (блок // >>> aqua … // <<< aqua)
+                                                      ~/.local/share/wallpapers/aqua-<theme>-1920x1200.png
+```
+
+Править нужно `themes/*.conf` и `templates/*`, потом `aqua reload`.
+Всё перечисленное справа — генерируемые файлы.
+
+## Команды
+
+```sh
+aqua apply light        # применить тему (после добавления тёмной: light | dark)
+aqua toggle             # переключить light ↔ dark (кнопка-солнце в waybar → ~/.local/bin/toggle-theme)
+aqua list · current     # список тем / текущая тема и обои
+aqua reload             # перечитать текущую тему
+aqua gen-wallpaper [theme]   # перегенерировать обои
+```
+
+## Тема light — «нижний» макет niri-light
+
+| элемент | дизайн |
+|---|---|
+| waybar | 34 px, отступы 10 / 14 / 14, radius 16, градиент `#f2f2f6f0→#e9e9eced`, рамка `1px #c8cbd28c`, тень `0 4px 16px rgba(124,132,146,.12)`, Inter 12 / 500, padding `0 12px`, spacing 14 |
+| воркспейсы | пилюли 22 px: `padding 0 9px`, radius 6, обычный — серый текст на `rgba(29,30,32,.05)`, активный — `#B8D4F4` + текст `#1D1E20` weight 600 |
+| окно | gaps 16, radius 16, рамка 1 px (`#81A5D8` активная, `#C8CBD2` неактивная, `#E07A6A` urgent), тень softness 40 / spread 2 / y 18 / `#7C849238`, focus-ring off, tab-indicator 4 px |
+| fuzzel | центр, 44 колонки, 8 строк, line-height 38, паддинги 16/16/12, radius 17/10, фон `#fafafaf5`, выделение `#E1E1E5`, match `#0075E8`, prompt `/ `, placeholder `Search apps…`, счётчик |
+| mako | справа сверху, 368×110, outer-margin 12,14,0,0 + margin 0,0,10,0, padding 13,15, radius 14, рамка `#c8cbd2a6`, фон `#f4f4f4f2`, Inter 10, иконка 36 / radius 10 |
+| терминал | фон `#211F22` (тёмный и в светлой теме), opacity 0.96, padding 20/18, курсор `#81A5D8`, своя ANSI-палитра |
+| GTK 3/4 | `window_bg #F7F7FA`, `view_bg #FFFFFF`, `sidebar #EFEFF3`, `card #FFFFFF`, `popover #FAFAFA`, accent `#0075E8`, selected `#CCE0F8`, borders `#E0E1E5`, success/warning/error `#79C387/#E4BD6A/#E07A6A` |
+| swaylock | фон-картинка обоев (fallback `#e2e2e7`), кольцо `#c8cbd2`, key-hl `#0075e8`, ver `#79c387`, wrong `#e07a6a`, Inter, radius 92 |
+| обои | вертикальный градиент `#e2e2e7→#d4d4dc→#c4c4cc→#b9b9c2`, белая засветка сверху (55 %), сиреневая снизу справа (28 %), blur σ=90, зерно σ=2.4 |
+| extra | `prefer-no-csd` в niri (без заголовков), кнопка-солнце `#custom-theme` (`#1D1E20` пилюля, глиф U+F185), дока нет — запуск только fuzzel (`Mod+D`) |
+
+## Отступления от спека
+
+- `swaylock: image=` указывает на `aqua-light-1920x1200.png` (в дизайне имя
+  `niri-light-1920x1200.png` — наша конвенция имён).
+- `opacity` терминала лежит в генерируемом `themes/aqua.toml` (импорт сливает
+  `[window]`), padding и шрифты — в основном `alacritty.toml`.
+- Числа часов — системная локаль `en_US` (как просил пользователь, без ru_RU);
+  формат из дизайна `{:%a, %d %b %H:%M}` → «Mon, 21 Dec 01:49».
+- Кнопка `custom/theme` вызывает `~/.local/bin/toggle-theme` → `aqua toggle`;
+  пока нет второй темы — просто уведомление «Нет второй темы».
+## Тема dark — зеркало light (без Juice)
+
+`themes/dark.conf` — та же геометрия (бар 34/r16, gaps 16, radius 16, fuzzel 44
+колонки, mako 368), палитра развёрнута в тёмную: `ink #ECEDEF`, `paper #17181B`,
+`surface #26272B`, `accent #0A84FF`, `accent_soft #1D3A5C` (активный воркспейс),
+`border_active #3F7CC4`, `border_inactive #3A3C42`, `error #F07167`, `success #6FC283`.
+Бар: градиент `#26272bf0→#1d1e22ed`, рамка `#ffffff1f`, тень `rgba(0,0,0,.35)`;
+кнопка-солнце инвертирована (светлая пилюля `#ECEDEF` с тёмным глифом). Fuzzel:
+фон `#26272bf7`, выделение `#3A3D45`, match/prompt `#4DA3FF`. Mako:
+`#2A2B2FF5`, рамка `#ffffff1f`. Терминал `#1A1B1E` (ANSI — та же палитра, она
+уже была под тёмный фон). GTK: `window #1C1D21`, `view #232428`,
+`card #2B2C31`, `popover #2E3035`, `borders #3A3C42`, `selected #1D3A5C`.
+Niri: рамка `#3F7CC4`/`#3A3C42`, тень softness 44 / `#00000080`. Обои: вертикальный
+градиент `#2d3038→#121316`, белая засветка сверху 16 %, синяя снизу справа 26 %.
+Переключение: кнопка-солнце в баре → `~/.local/bin/toggle-theme` → `aqua toggle`
+или `aqua apply light|dark`.
+
+## Сверка с макетом light.html (проход 2)
+
+Что добавлено, чтобы совпасть с макетом (CSS `.wb-*`, `.mako-*`, `.fuzzel-*`, `.win-*`):
+
+- **бар**: двойная кромка — рамка `rgba(200,203,210,.55)` + внутренний блик `inset 0 0 0 1px rgba(255,255,255,.65)` (`bar_highlight`); воркспейс-пилюли высотой 22 px (`ws_height`); разделитель 1×14 px `rgba(29,30,32,.12)` между воркспейсами и заголовком (`custom/sep`, `sep_color`); заголовок и часы с `letter-spacing -0.05px`; у трея `padding-left 10px` и `opacity 0.75` (цветные иконки приложений не спорят с монохромным баром).
+- **иконки в стиле MD (один набор)**: громкость `F057F/F0580/F057E`, mute `F075F`; wifi `F05A9` (было `F0928` — сплошной клин), ethernet `F0200`, linked `F0318`, disconnected `F05AA`; батарея — 11 иконок контура с уровнем (`F008E, F007A…F0082, F0079`), зарядка `F0084/85`; иконка батареи серая (`battery_icon_color #888888`), процент — цветом текста (`ink`, состояния warning/critical/charging красятся CSS); кнопка темы — солнце `F05A8` (light) / луна `F0594` (dark), пилюля 18×18 (`dot_size`), глиф 11 px.
+- **терминал**: padding `x=22 y=20` (как в макете, в карте было 20/18).
+- **обои**: в рецепт добавлена третья засветка слева снизу (`wall_glow_side`: light `#bcb8ce @ 20%,80% 0.22`, dark `#484d68 @ 0.14`) — в CSS макета их три, в скрипте-примере было две.
+
+## Правки после первого прогона
+
+- Батарея: вместо 5 грубых иконок — 11 иконок MD (0–100 %, контур с уровнем) и
+  отдельный размер текста (`battery_text_size=12px`); иконка в `format` обёрнута
+  в `<span font_size="15000">`, чтобы значок был 15 px, а «67%» — 12 px.
+- Кнопка темы: глиф `U+F185` в JetBrainsMono NF выглядел как шестерёнка с кривой
+  заливкой («значок настроек») — заменён на `U+F05A8` (аккуратное солнце).
+- Juice удалён (CLI, ключ, скилл) — тёмная тема сделана вручную по светлому
+  дизайну; `design/light.html` остаётся как документация.
+
+## Проверка
+
+```sh
+niri validate
+fuzzel --check-config; echo $?
+aqua current
+pgrep -a waybar
+```
+
+## Контрол-центр aqua-cc (вместо иконок статуса)
+
+Иконки громкости/wifi/батареи из waybar убраны. `modules-right` = `["tray", "custom/theme"]`, где
+`custom/theme` — прозрачный спейсер 18×18 px (место под пилюлю). Всё остальное рисует апплет
+`~/.config/aqua/bin/aqua-cc` (python3 + GTK3 + gtk-layer-shell, запускается из `spawn-at-startup` и
+поднимается `aqua apply`, если не запущен):
+
+- **пилюля** (layer `aqua-pill`, 26×26: top 14, right 23 → круг 18 px на x 1875..1893: отступ 11 px от трея и 11 px от правого края бара) — с солнцем (light)
+  или луной (dark, ключ темы `cc_icon=sun|moon`), при наведении подсвечивается акцентом;
+- **наведение на пилюлю** → под баром открывается панель (layer `aqua-cc`, top 52, right 26 — правый край ровно по правому краю пилюли, ширина 300):
+  `Wi-Fi · <SSID> · <сигнал>%` (`nmcli`, при отсутствии wifi — ethernet/disconnected),
+  `Battery · <NN>% · <Charging/Discharging>` (`/sys/class/power_supply/BAT*`),
+  `Volume` с горизонтальным ползунком (0–100, `wpctl get-volume/set-volume @DEFAULT_AUDIO_SINK@`,
+  при движении снимается mute); данные обновляются каждые 2 с, пока панель открыта; панель закрывается
+  через 0.26 с после ухода курсора (если он не перешёл на саму панель);
+- **клик по пилюле** → `~/.local/bin/toggle-theme` (`aqua toggle`);
+- цвета берутся из текущей темы (`mk_bg`/`mk_bg_blur`, `ink`, `ink_secondary`, `accent`, `dot_bg`, `dot_fg`);
+  апплет следит за `state.json`/`settings.conf` и сам перекрашивается при смене темы/блюра;
+  `AQUA_CC_SHOW=1` — показать панель сразу при старте (для скриншотов/отладки);
+- niri: `layer-rule` для `^aqua-cc$` — тень (всегда, цвет `shadow_cool`, `geometry-corner-radius 16`) и
+  `blur true; xray false` при `blur=on`;
+- иконки в панели — инлайн-SVG (wifi, battery, speaker, sun/moon), не зависят от шрифтов;
+- нюансы GTK, из-за которых панель «пропадала» при работе с ползунком (уже исправлено):
+  * `GtkScale` рисует в собственном под-окне, поэтому при наведении на слайдер `Gtk.EventBox` панели
+    получает `leave-notify` → теперь выход на дочерний виджет отличается по `event.detail`
+    (`Gdk.NotifyType.INFERIOR`) / перекрывается grace-таймером 260 мс, а enter/motion на самом `scale`
+    тоже поднимают `panel_hover`;
+  * во время перетаскивания флаг `interacting` (button-press/release на `scale`) запрещает скрытие,
+    даже если курсор вышел за панель (Wayland implicit grab продолжает слать события слайдеру);
+  * отладка: события апплет пишет в `~/.cache/aqua-cc.log` (enter/leave/hide-check/scale press/release).
+- проверить hover/клик без живой мыши: `~/.config/aqua/tools/ptr` (маленький C-клиент `zwlr_virtual_pointer_v1`,
+  niri его поддерживает; сборка — `tools/build.sh`): `ptr abs X Y`, `ptr down/up`, `ptr sleep MS`.
+
+## Шрифт Inter везде
+
+- `~/.config/fontconfig/fonts.conf`: `sans-serif`, `Adwaita Sans`, `Cantarell`, `DejaVu Sans`, `Noto Sans`,
+  `Ubuntu` → prefer Inter; `monospace` → JetBrainsMono Nerd Font;
+- `~/.config/gtk-3.0/settings.ini` и `gtk-4.0/settings.ini`: `gtk-font-name=Inter 11`;
+- `gsettings` org.gnome.desktop.interface: font-name / document-font-name `Inter 11`,
+  monospace-font-name `JetBrainsMono Nerd Font 11`;
+- waybar/fuzzel/mako уже Inter из тем, терминал — JetBrainsMono.
+
+## Размытие (niri background-effect) и настройки
+
+`~/.config/aqua/settings.conf`:
+
+```conf
+blur=on            # on | off — размытие niri (экономия батареи: off)
+blur_passes=3
+blur_offset=3.0
+blur_noise=0.02
+blur_saturation=1.5
+```
+
+- `aqua blur on|off|toggle|status`, `aqua setting blur_passes 4` (и другие параметры).
+- При `blur=on` в `config.kdl` (top-level блок `// >>> aqua effects … // <<< aqua effects`) пишутся
+  `blur { passes … offset … noise … saturation … }` и правила: `waybar` (blur, xray по умолчанию — размывает
+  обои), `launcher`, `notifications` и `aqua-cc` (blur + `xray false` — размывается то, что реально под панелью),
+  окно `Alacritty` (blur, xray). Стекло прозрачнее: токены `*_blur` — bar 72 %, fuzzel 77 % (light) / 84 % (dark),
+  mako 80 / 86 %.
+- При `blur=off`: в конфиг пишется `blur { off }`, правила убираются, фоны возвращаются к непрозрачным
+  (bar 94/93 %, fuzzel 96 %, mako 95 %).
+- `blur_passes` ↑ = мягче, но дороже; `blur_offset` ↑ = глаже без доп. затрат (следить за артефактами).
+
+## macOS-стиль / Liquid Glass (pass 8, 21.12)
+
+Ориентиры из документации Apple:
+<https://developer.apple.com/design/human-interface-guidelines/materials> (Liquid Glass: «regular» блюрит и
+подстраивает яркость фона ради читаемости, стекло — только для плавающих контролов, не для контента),
+<https://www.apple.com/os/macos/> (обновлённый Liquid Glass: «uniform refraction and improved contrast»,
+«updated window shapes and menu bar icons»), newsroom Apple о Liquid Glass (06.2025), HIG Notifications.
+
+Что внедрено (всё через токены тем — любую часть можно откатить значением в `themes/<name>.conf`):
+
+- **Обои-ленты** (`wall_style=ribbons`, ключ `wall_ribbons="y0,amp,freq,phase,thick,strength,#hex;…"`):
+  генератор в `gen_wallpaper()` рисует синусоидальные цветные полосы поверх базового градиента, затем блюр
+  (`wall_blur` 22 light / 36 dark — при 40+ ленты расплываются в кашу) и зерно. Light: пастельные
+  синий→фиолетовый→розовый→персик на белом; Dark: тёмно-синий фон + синие/фиолетовые/маджента/коралловые ленты.
+  Пустые `wall_glow_side/bottom` отключают радиальные засветки (в `gen_wallpaper` они скипаются).
+- **Окна niri**: `niri_radius=22` (было 16) — теперь рисуется aqua в `effects_block()` (`window-rule
+  { geometry-corner-radius …; clip-to-geometry true }`), статичный window-rule из `config.kdl` удалён.
+  Тени мягче: light `softness 52 spread 6 y 20 #5f68802b`, dark `56/6/20 #0000007a`. Рамки спокойнее:
+  light active `#9cbce4` / inactive `#cdd0d6`, dark active `#466a9b` / inactive `#3a3c42`.
+- **Тени слоёв** в `effects_block()` (всегда, даже при `blur=off`): `layer-rule shadow { on; softness; spread;
+  offset; color shadow_cool }` + `geometry-corner-radius` для `^launcher$` (= `fz_radius`), `^notifications$`
+  (= `mk_radius`) и `^aqua-cc$` (26) — как у Spotlight/баннеров/Control Center в macOS.
+- **fuzzel → Spotlight**: `fz_width=46`, `fz_lines=7`, `fz_radius=22`, `fz_sel_radius=12`,
+  `fz_hpad=18`, `fz_vpad=12`, `fz_ipad=10`; фон светлее/стекляннее (`fz_bg_blur` light `#f6f6f8c8`,
+  dark `#26272bd4`), рамка — тонкая (alpha ~0.4), выделение нейтральное (`#e3e4e8` / `#3a3d45`).
+  В fuzzel 1.15 **нет** опции `icon-size` (есть только `icons-enabled`, `icon-theme`) — `--check-config` её
+  отвергает, не добавлять.
+- **mako → баннер уведомлений**: `mk_width=380`, `mk_radius=20`, `mk_padding=14,16`, `mk_icon_size=40`,
+  `mk_icon_radius=11`, `mk_max_visible=3`, отступы `mk_outer_margin=13,14,0,0`, `mk_margin=0,0,12,0`,
+  `mk_font=Inter 10.5`; в шаблоне `mako.conf` добавлено `format=<b>%s</b>\n%b` (жирный заголовок).
+- **Контрол-центр (aqua-cc)**: панель — радиус 26, `padding 12`, внутренний блик по верхней кромке
+  (`box-shadow: inset 0 1px 0 rim`), внутри две «плитки» `.tile` (радиус 18, фон: light `rgba(255,255,255,.62)`,
+  dark `rgba(255,255,255,.075)`): верхняя — Wi-Fi и Battery, нижняя — Volume (заголовок + проценты, ниже
+  иконка динамика 20 px и ползунок: дорожка 8 px, ручка 20 px). Иконки — SVG 20 px, зазор иконка↔ползунок 14 px
+  + `margin_start/end 4px` (ручка на 0 % больше не наезжает на иконку). Тень слоя — в `effects_block()`
+  (радиус 26, softness 40, spread 8, y 14).
+- **waybar**: рамка бара чуть мягче (`bar_border` light `#b9bcc570`, dark `#ffffff1c`).
+
+Скриншоты: `design/screenshot-{light,dark}.png` (десктоп), `design/panel-{light,dark}.png` (hover-контрол-центр).
+
+## Отзывчивость ползунка громкости (pass 9)
+
+Симптом: ползунок «лагал» при перетаскивании. Причина была не в fps (в десктопе нет ограничения 30 fps —
+композитор и GTK рисуют с обычной частотой), а в блокировке GTK-потока:
+- на каждое событие `value-changed` синхронно вызывался `wpctl set-volume` (~19 мс на процесс) и при
+  необходимости `set-mute` — при перетаскивании события идут каждые 8–16 мс, очередь копилась;
+- каждые 2 с таймер обновления делал синхронные `nmcli` (33–58 мс) и `wpctl get-volume` (~18 мс) прямо в
+  GTK-потоке → подтормаживания, а заодно мог перезаписать положение ползунка во время перетаскивания;
+- SVG-иконка динамика заново растрировалась на каждом событии.
+
+Исправлено в `bin/aqua-cc`:
+- `value-changed` → только мгновенное обновление подписи и иконки из кэша; отправка громкости — debounce 45 мс
+  и `subprocess.Popen` (не блокирует);
+- сбор данных (nmcli/wpctl/sysfs) — в фоновом потоке, применение через `GLib.idle_add`;
+- иконки (wifi/battery/volume/pill) растрируются один раз при смене темы и кэшируются (battery — по уровню);
+- пока тянется ползунок (`interacting`), фоновые обновления не трогают положение ползунка;
+- на отпускании ручки отложенное значение досылается сразу.
+
+Замер после фикса: 29 быстрых движений (15 мс шаг) — суммарный оверхед 115 мс на весь жест, CPU апплета ~90 мс
+(≈3 мс на событие), громкость доезжает точно до позиции ручки. Потребление не выросло — наоборот, ушла
+блокирующая работа из UI-потока; blur-настройки не менялись.
+
+## Проверка батареи и шрифтов (pass 10)
+
+**Батарея (idle, 15 с, 12 vCPU, blur on):**
+- наши процессы: waybar 0.0–0.9 % ядра, aqua-cc (python3) 0.12 %, mako 0 %, awww-daemon 0 %, xdg-portal 0 %;
+- niri: ~7.2 % одного ядра при `blur=off`, ~8.5–11.9 % при `blur=on` (в VM рендер софтовый, llvmpipe) —
+  блюр добавляет ~1.5–4 п.п. одного ядра (≈0.15–0.3 % всего CPU из 12 ядер); отключается `aqua blur off`;
+- основное CPU едят не темы: Electron (UI Hermes) ~47 % ядра (три процесса), hermes ~15 %, Firefox ~7 %.
+Итог: наш стек на расход батареи практически не влияет.
+
+**Шрифты (всё Inter, кроме терминала):**
+- `~/.config/fontconfig/fonts.conf`: в Inter переопределены `sans-serif`, `system-ui`, `ui-sans-serif`,
+  `Adwaita Sans`, `Cantarell`, `DejaVu Sans`, `Noto Sans`, `Ubuntu`, `Arial`, `Liberation Sans`, `Helvetica`,
+  `Helvetica Neue`, `Nimbus Sans`, `Segoe UI`, `Roboto`, `Tahoma`, `Verdana`, `SF Pro*`, а также serif-группа
+  (`serif`, `Times New Roman`, `Times`, `Georgia`, `Noto Serif`, `Liberation Serif`); моно-семейства
+  (`monospace`, `DejaVu Sans Mono`, `Liberation Mono`, `Consolas`, `Courier New`, `Noto Sans Mono`, `Fira Code`,
+  `Source Code Pro`) → JetBrainsMono Nerd Font; Noto Color Emoji остаётся в fallback-цепочке;
+- gsettings (`font-name`/`document-font-name`/`monospace-font-name`), gtk-3.0/gtk-4.0 `settings.ini`
+  (`gtk-font-name=Inter 11`), waybar/fuzzel/mako/swaylock — Inter; GTK CSS без своей font-family (наследует);
+- терминал не трогали: alacritty `[font.normal] family = "JetBrainsMono Nerd Font"` size 11.
+
+## Бесшовные обои (pass 11)
+
+Токен `wall_seamless=1` (в обеих темах) делает генератор обоев **периодичным по вертикали** (и по горизонтали):
+- фон «зациклен» косинусом: `t = 0.5 − 0.5·cos(2π·y)` → цвет вверху и внизу один и тот же, переход плавный
+  (производная на границе нулевая);
+- ленты (и радиальные засветки) считаются с завёрнутым по вертикали расстоянием
+  `dy = ((y − yc + 0.5) mod 1) − 0.5` → лента, уходящая за нижний край, продолжается сверху;
+- блюр — **периодический**: кадр тайлится 3×3, размывается и берётся центр (обычный `GaussianBlur` отражает
+  край и ломает совпадение верх/низ — шов был виден, особенно на тёмной теме);
+- зерно добавляется после, поэтому разница между верхней и нижней строкой = уровню шума (1.7–1.9/255, как
+  между соседними строками внутри кадра), визуально шва нет (проверка: склеить две копии и посмотреть зону стыка).
+
+Итог: обои можно ставить друг над другом/тайлить — границы не видно, рисунок читается как одно цельное
+полотно (niri сам фоновый слой при прокрутке рабочих столов не двигает, но любой повтор теперь без стыка).
+
+## Цвет фона рабочих столов и обзора (pass 12)
+
+Серая полоса между рабочими столами при прокрутке (и серый фон в обзоре) — это `layout { background-color }` и
+`overview { backdrop-color }` niri (дефолт `#262626`); при `transparent` в layout в зазоре видны обои, но в обзоре
+получается чёрный фон, поэтому полосу просто покрасили в тон системы токеном `niri_bg`:
+- light: `#e6e9f3` (светлый серо-голубой в тон верхней части обоев), dark: `#0a0d1a` (глубокий синий из обоев);
+- `niri-layout.kdl`: `background-color "{{niri_bg}}"`; `effects_block()`: `overview { backdrop-color "<niri_bg>" }`;
+- проверено: середина прокрутки и фон обзора = цвет токена (в dark `(10,13,26)`), в обеих темах смотрится в тон.

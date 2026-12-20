@@ -1,0 +1,39 @@
+// aqua · стартовый конфиг niri (создаётся install.sh, только если ~/.config/niri/config.kdl ещё нет).
+// Это минимум для работы темы: свой полноценный конфиг можно просто положить на это место —
+// install.sh дополнит его сам (маркеры блоков aqua, spawn-at-startup, prefer-no-csd).
+
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+    }
+    touchpad {
+        tap
+        natural-scroll
+    }
+}
+
+layout {
+    // содержимое этого блока (gaps, рамки, тени, цвет фона…) генерирует aqua
+}
+
+prefer-no-csd
+
+binds {
+    Mod+Return { spawn "alacritty"; }
+    Mod+D { spawn "fuzzel"; }
+    Mod+Q { close-window; }
+    Mod+O { toggle-overview; }
+    Mod+H { focus-column-left; }
+    Mod+L { focus-column-right; }
+    Mod+J { focus-window-down; }
+    Mod+K { focus-window-up; }
+    Mod+U { focus-workspace-down; }
+    Mod+I { focus-workspace-up; }
+    Mod+Shift+H { move-column-left; }
+    Mod+Shift+L { move-column-right; }
+    Mod+Shift+U { move-column-to-workspace-down; }
+    Mod+Shift+I { move-column-to-workspace-up; }
+    Mod+Shift+E { quit; }
+}

@@ -1,0 +1,78 @@
+/* aqua · GTK3 + GTK4 — generated from themes/{{name}}.conf
+   ~/.config/gtk-4.0/gtk.css is a symlink to this file */
+
+@define-color window_bg_color {{gtk_window_bg}};
+@define-color window_fg_color {{gtk_window_fg}};
+@define-color view_bg_color {{gtk_view_bg}};
+@define-color view_fg_color {{gtk_view_fg}};
+@define-color headerbar_bg_color {{gtk_headerbar_bg}};
+@define-color headerbar_fg_color {{gtk_headerbar_fg}};
+@define-color headerbar_border_color {{gtk_headerbar_border}};
+@define-color headerbar_backdrop_color {{gtk_headerbar_bg}};
+@define-color sidebar_bg_color {{gtk_sidebar_bg}};
+@define-color sidebar_fg_color {{gtk_sidebar_fg}};
+@define-color sidebar_backdrop_color {{gtk_sidebar_bg}};
+@define-color secondary_sidebar_bg_color {{gtk_sidebar_bg}};
+@define-color card_bg_color {{gtk_card_bg}};
+@define-color card_fg_color {{gtk_card_fg}};
+@define-color popover_bg_color {{gtk_popover_bg}};
+@define-color popover_fg_color {{gtk_popover_fg}};
+@define-color dialog_bg_color {{gtk_window_bg}};
+@define-color dialog_fg_color {{gtk_window_fg}};
+@define-color accent_bg_color {{gtk_accent_bg}};
+@define-color accent_fg_color {{gtk_accent_fg}};
+@define-color accent_color {{gtk_accent}};
+@define-color destructive_bg_color {{gtk_destructive_bg}};
+@define-color destructive_fg_color {{gtk_accent_fg}};
+@define-color destructive_color {{gtk_destructive_bg}};
+@define-color success_color {{gtk_success}};
+@define-color warning_color {{gtk_warning}};
+@define-color error_color {{gtk_error}};
+@define-color borders {{gtk_borders}};
+@define-color shade_color rgba(0, 0, 0, 0.12);
+@define-color scrollbar_outline_color rgba(0, 0, 0, 0.25);
+@define-color text_view_bg {{gtk_view_bg}};
+
+/* GTK3 compatibility aliases */
+@define-color theme_bg_color @window_bg_color;
+@define-color theme_fg_color @window_fg_color;
+@define-color theme_base_color @view_bg_color;
+@define-color theme_text_color @view_fg_color;
+@define-color theme_selected_bg_color {{gtk_selected_bg}};
+@define-color theme_selected_fg_color {{gtk_selected_fg}};
+@define-color theme_unfocused_bg_color @window_bg_color;
+@define-color theme_unfocused_fg_color {{ink_secondary}};
+@define-color theme_unfocused_base_color @view_bg_color;
+@define-color theme_unfocused_text_color {{ink_secondary}};
+@define-color theme_unfocused_selected_bg_color {{gtk_selected_bg}};
+@define-color theme_unfocused_selected_fg_color {{gtk_selected_fg}};
+@define-color insensitive_bg_color {{surface_sunken}};
+@define-color insensitive_fg_color {{ink_subtle}};
+@define-color insensitive_base_color @view_bg_color;
+@define-color unfocused_borders @borders;
+@define-color content_view_bg @view_bg_color;
+@define-color wm_bg @headerbar_bg_color;
+@define-color wm_border @headerbar_border_color;
+@define-color wm_title @window_fg_color;
+@define-color wm_unfocused_title {{ink_secondary}};
+@define-color wm_highlight @accent_color;
+@define-color link_color @accent_color;
+@define-color visited_link_color {{ansi_magenta}};
+
+tooltip {
+    background-color: {{surface_raised}};
+    border: 1px solid {{border_inactive}};
+    border-radius: 10px;
+    color: {{ink}};
+}
+
+scrollbar slider {
+    background-color: {{border_inactive}};
+    border-radius: 8px;
+    min-width: 6px;
+    min-height: 6px;
+}
+
+scrollbar slider:hover {
+    background-color: {{border_active}};
+}
