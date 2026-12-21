@@ -50,6 +50,12 @@ int main(int argc, char **argv) {
         } else if (!strcmp(argv[i], "up")) {
             zwlr_virtual_pointer_v1_button(vp, now_ms(), 272, 0);
             zwlr_virtual_pointer_v1_frame(vp);
+        } else if (!strcmp(argv[i], "rdown")) {
+            zwlr_virtual_pointer_v1_button(vp, now_ms(), 273, 1);
+            zwlr_virtual_pointer_v1_frame(vp);
+        } else if (!strcmp(argv[i], "rup")) {
+            zwlr_virtual_pointer_v1_button(vp, now_ms(), 273, 0);
+            zwlr_virtual_pointer_v1_frame(vp);
         } else if (!strcmp(argv[i], "sleep") && i + 1 < argc) {
             usleep(atoi(argv[++i]) * 1000);
         } else {

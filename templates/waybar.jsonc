@@ -10,7 +10,7 @@
 
     "modules-left": ["niri/workspaces", "custom/sep", "niri/window"],
     "modules-center": ["clock"],
-    "modules-right": ["tray", "custom/theme"],
+    "modules-right": ["niri/language", "tray", "custom/theme"],
 
     "niri/workspaces": {
         "format": "{index}",
@@ -41,6 +41,11 @@
         "icon-size": 15,
         "spacing": 8,
         "show-passive-items": false
+    },
+
+    "niri/language": {
+        "format": "{short}",
+        "tooltip": false
     },
 
     "custom/theme": {

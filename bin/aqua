@@ -11,6 +11,9 @@ Usage:
   aqua gen-wallpaper [theme]  перегенерировать обои
   aqua blur [on|off|toggle|status]  размытие (niri background-effect) вкл/выкл
   aqua glass [on|off|toggle|status] «жидкое стекло»: прозрачные фоны + блик на кромке
+  aqua shadows [on|off|toggle|status] тени окон/слоёв и бара вкл/выкл
+  aqua power [on|off|toggle|status] режим энергосбережения (гасит blur, glass, shadows)
+  aqua night [on|off|toggle|status] режим чтения (sunsetr: плавное тёплое включение/выключение)
   aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
   aqua startup-wallpaper      автозапуск обоев (niri)
 
@@ -37,11 +40,37 @@ SETTINGS = CFG / "settings.conf"
 SETTINGS_DEFAULTS = {
     "blur": "on",
     "glass": "on",
+    "shadows": "on",
+    "power": "off",
     "blur_passes": "3",
     "blur_offset": "3.0",
     "blur_noise": "0.02",
     "blur_saturation": "1.5",
 }
+DEFAULT_SUNSETR_TOML = """# aqua · режим чтения (sunsetr): статичный тёплый режим, плавный вход/выход
+backend = "wayland"
+transition_mode = "static"
+smoothing = true
+startup_duration = 1.2
+shutdown_duration = 1.2
+adaptive_interval = 1
+night_temp = 3600
+night_gamma = 95
+day_temp = 6500
+day_gamma = 100
+static_temp = 3600
+static_gamma = 95
+update_interval = 30
+"""
+
+
+def effective(st):
+    """Действующие режимы: power saver гасит blur/shadows/glass; glass живёт только при blur."""
+    power = st.get("power", "off") == "on"
+    blur = st.get("blur", "on") == "on" and not power
+    shadows = st.get("shadows", "on") == "on" and not power
+    glass = st.get("glass", "on") == "on" and blur
+    return blur, glass, shadows, power
 WALLPAPERS = HOME / ".local/share/wallpapers"
 
 TARGETS = [
@@ -121,16 +150,29 @@ def tokens(theme):
         d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
     d["sw_image"] = str(wallpaper_path(theme["name"]))
     st = read_settings()
-    if st.get("blur", "on") == "on":
+    blur_on, glass_on, shadows_on, _ = effective(st)
+    if blur_on:
         # при включённом размытии поверхности чуть прозрачнее (стекло)
         for k in ("bar_bg", "fz_bg", "mk_bg"):
             if theme.get(k + "_blur"):
                 d[k] = theme[k + "_blur"]
-    if st.get("glass", "off") == "on":
+    if glass_on:
         # Liquid Glass: сильно прозрачные «стеклянные» фоны + светлая кромка-блик
         for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border", "bar_highlight"):
             if theme.get(k + "_glass"):
                 d[k] = theme[k + "_glass"]
+    # тени: выключены — гасим тень бара и блок shadow в layout niri
+    if shadows_on:
+        d["niri_shadow_block"] = (
+            "on\n"
+            f"        softness {d.get('niri_shadow_softness', '40')}\n"
+            f"        spread {d.get('niri_shadow_spread', '2')}\n"
+            f"        offset x=0 y={d.get('niri_shadow_y', '18')}\n"
+            f"        color \"{d.get('niri_shadow_color', '#00000047')}\""
+        )
+    else:
+        d["niri_shadow_block"] = "off"
+        d["bar_shadow"] = "0 0 0 rgba(0, 0, 0, 0)"
     return d
 
 
@@ -166,7 +208,7 @@ def read_settings():
 
 
 def write_settings(data):
-    lines = ["# aqua · настройки: blur=on|off — размытие niri; остальное — его параметры"]
+    lines = ["# aqua · настройки: blur/glass/shadows/power = on|off (power saver гасит blur+shadows+glass); blur_passes… — параметры"]
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
     write_atomic(SETTINGS, "\n".join(lines) + "\n")
@@ -190,6 +232,7 @@ def write_state(**kw):
 def effects_block(vars_):
     """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, уведомления, контрол-центр)."""
     st = read_settings()
+    blur_on, _, shadows_on, _ = effective(st)
     shadow = vars_.get("shadow_cool", "#00000047")
 
     def layer_shadow(ns, radius, softness, spread, y):
@@ -206,7 +249,7 @@ def effects_block(vars_):
     geometry-corner-radius {radius}
 }}"""
 
-    base = "\n\n".join([
+    base_parts = [
         f"""overview {{
     backdrop-color "{vars_.get("niri_bg", "#0a0d1a")}"
 }}""",
@@ -214,11 +257,15 @@ def effects_block(vars_):
     geometry-corner-radius {vars_.get("niri_radius", "22")}
     clip-to-geometry true
 }}""",
-        layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
-        layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
-        layer_shadow("^aqua-cc$", "26", 40, 8, 14),
-    ])
-    if st.get("blur", "on") != "on":
+    ]
+    if shadows_on:
+        base_parts += [
+            layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
+            layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
+            layer_shadow("^aqua-cc$", "26", 40, 8, 14),
+        ]
+    base = "\n\n".join(base_parts)
+    if not blur_on:
         return "blur {\n    off\n}\n\n" + base
 
     def blur_rule(ns, xray_false=True):
@@ -570,40 +617,51 @@ def main(argv):
     elif cmd == "gen-wallpaper":
         name = args[0] if args else (read_state().get("theme") or "light")
         print(gen_wallpaper(load_theme(name), force=True))
-    elif cmd == "blur":
+    elif cmd in ("blur", "glass", "shadows", "power"):
+        labels = {"blur": "Blur", "glass": "Liquid glass", "shadows": "Shadows", "power": "Power saving"}
         st = read_settings()
+        default = SETTINGS_DEFAULTS[cmd]
         arg = args[0] if args else "status"
         if arg == "toggle":
-            arg = "off" if st.get("blur", "on") == "on" else "on"
+            arg = "off" if st.get(cmd, default) == "on" else "on"
         if arg in ("on", "off"):
-            st["blur"] = arg
+            st[cmd] = arg
             write_settings(st)
-            apply(read_state().get("theme") or "light", notify=True)
+            apply(read_state().get("theme") or "light", notify=False)
             subprocess.run(["notify-send", "-a", "aqua", "-t", "1800",
-                            "Blur " + ("on" if arg == "on" else "off")], capture_output=True)
-            print(f"blur: {arg}")
+                            labels[cmd] + " " + ("on" if arg == "on" else "off")], capture_output=True)
+            print(f"{cmd}: {arg}")
         else:
-            print(f"blur: {st.get('blur', 'on')} (passes {st['blur_passes']}, offset {st['blur_offset']}, "
-                  f"noise {st['blur_noise']}, saturation {st['blur_saturation']})")
-    elif cmd == "glass":
-        st = read_settings()
+            print(f"{cmd}: {st.get(cmd, default)}")
+    elif cmd == "night":
         arg = args[0] if args else "status"
+        b = shutil.which("sunsetr") or next((c for c in (str(HOME / ".cargo/bin/sunsetr"), str(HOME / ".local/bin/sunsetr")) if Path(c).exists()), None)
+        if not b:
+            die("sunsetr не установлен: cargo install sunsetr (или пакет из AUR)")
+        cfg = HOME / ".config/sunsetr/sunsetr.toml"
+        if not cfg.exists():
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(DEFAULT_SUNSETR_TOML)
+        running = subprocess.run(["pgrep", "-x", "sunsetr"], capture_output=True).returncode == 0
         if arg == "toggle":
-            arg = "off" if st.get("glass", "on") == "on" else "on"
-        if arg in ("on", "off"):
-            st["glass"] = arg
-            write_settings(st)
-            apply(read_state().get("theme") or "light", notify=True)
-            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800",
-                            "Liquid glass " + ("on" if arg == "on" else "off")], capture_output=True)
-            print(f"glass: {arg}")
+            arg = "off" if running else "on"
+        if arg == "on" and not running:
+            subprocess.Popen([b, "-b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", "Night mode on"], capture_output=True)
+            print("night: on")
+        elif arg == "off" and running:
+            subprocess.run([b, "stop"], capture_output=True)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", "Night mode off"], capture_output=True)
+            print("night: off")
+        elif arg in ("on", "off"):
+            print(f"night: {arg}")
         else:
-            print(f"glass: {st.get('glass', 'off')}")
+            print(f"night: {'on' if running else 'off'}")
     elif cmd == "setting":
         if len(args) != 2:
             die("aqua setting <key> <value>  (blur_passes, blur_offset, blur_noise, blur_saturation)")
         k, v = args
-        if k not in SETTINGS_DEFAULTS or k == "blur":
+        if k not in SETTINGS_DEFAULTS or k in ("blur", "glass", "shadows", "power"):
             die(f"неизвестная настройка «{k}»")
         st = read_settings()
         st[k] = v

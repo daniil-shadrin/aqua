@@ -296,3 +296,39 @@ fz_bg_glass        #f8f8fbb5 / #1e2027ab         fz_border_glass      #ffffffd9 
 mk_bg_glass        #f4f4f4bd / #23252cad         mk_border_glass      #ffffffc2 / #ffffff42
 ```
 
+## Контрол-центр 2.0 (pass 14)
+
+**Настройки (`settings.conf`)**: добавлены `shadows=on|off` (тени окон/слоёв/бара) и `power=on|off`
+(режим энергосбережения). `effective(st)` в движке считает действующие режимы: `power=on` гасит
+`blur`, `shadows` и `glass`; `glass` работает только при действующем `blur`. CLI (унифицировано для
+`blur|glass|shadows|power`): `aqua <ключ> on|off|toggle|status` (применяет тему и шлёт одно уведомление;
+`apply` вызывается с `notify=False`, чтобы не было дубля «Theme reloaded»).
+- `tokens()`: при `shadows=off` → `bar_shadow` = нулевой box-shadow и токен `niri_shadow_block="off"`;
+  шаблон `niri-layout.kdl` пишет `shadow { {{niri_shadow_block}} }`.
+- `effects_block()`: при `shadows=off` не выводит `layer-rule shadow` для launcher/notifications/aqua-cc;
+  при `power=on` — как при `blur=off` + без теней.
+- **Режим чтения**: `aqua night on|off|toggle|status` — через [sunsetr](https://github.com/psi4j/sunsetr)
+  (`cargo install sunsetr`). Конфиг `~/.config/sunsetr/sunsetr.toml` создаётся автоматически
+  (`DEFAULT_SUNSETR_TOML`: backend wayland, transition_mode static, smoothing=true, startup/shutdown 1.2 c,
+  3600K/95%): `on` → `sunsetr -b` (плавный вход), `off` → `sunsetr stop` (плавный выход). niri поддерживает
+  `zwlr_gamma_control_manager_v1`.
+- **Раскладка**: в waybar — встроенный модуль `niri/language` (`"format": "{short}"`), слева от трея,
+  стиль `#language` в `waybar.css` (пилюля в цвете воркспейсов). Событийный (без опроса).
+- **aqua-cc**: Gtk.Stack из трёх видов + главный вид:
+  * статус-плитка: Wi-Fi (ПКМ → вид NetworkManager: переключатель `nmcli radio wifi`, список сетей
+    `nmcli dev wifi list`, подключение/«Отключиться», подсказки/ошибки через notify-send), Battery;
+  * Volume (как раньше);
+  * **группа кнопок** `BUTTONS` (в начале файла aqua-cc: `{id,label,icon}`, адаптивная сетка до 4 в строке —
+    1 → 100 %, 2 → 50 %, 3 → 33 %, 4 → 25 %, дальше перенос; сейчас Night / Saving / Bluetooth):
+    Night → `aqua night toggle`; Saving → `aqua power toggle`; Bluetooth → клик `bluetoothctl power on|off`,
+    наведение (350 мс) → вид Bluetooth: скан (`bluetoothctl --timeout 3 scan on` в фоне раз в ~5 с),
+    список устройств (до 8), клик — connect/disconnect, подключённое помечено;
+  * **Settings** внизу — раскрывается при наведении (Gtk.Revealer, 400 мс грейс): Blur (управляет blur+glass)
+    и Shadows — `Gtk.Switch` → `aqua blur|shadows on|off`;
+  * клик по пилюле — смена темы; наведение на пилюлю всегда открывает главный вид;
+  * курсор-pointer на всех кликабельных элементах (`Gdk.Window.set_cursor` на realize);
+  * нюансы GTK (важно при доработке): смена вида под курсором вызывает `leave` от скрытых EventBox —
+    игнорируем `leave` с `w.get_mapped()==False`; `Gtk.Switch` внутри раскрывающегося списка сам шлёт
+    enter/leave — подключён и к `on_settings_enter/leave`; фон-слой панели не получает enter, пока курсор
+    не двинется — поэтому `panel_hover` держится за счёт игнора скрытых.
+

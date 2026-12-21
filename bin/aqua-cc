@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """aqua-cc — control center for the aqua desktop (waybar).
 
-  * round pill button (sun / moon) at the right end of the waybar;
-  * hover → popover with Wi-Fi, battery and a draggable volume slider;
-  * click → aqua toggle (light ↔ dark).
+  * round pill (sun / moon) at the right end of the bar: hover → popover, click → aqua toggle;
+  * popover: Wi-Fi (right-click → NetworkManager panel) + Battery, Volume slider,
+    adaptive button grid (Night mode / Power saving / Bluetooth — edit BUTTONS below),
+    hover-expandable settings list (Blur, Shadows) at the bottom;
+  * Night mode = sunsetr (smooth warm filter), Power saving = blur+shadows+glass off,
+    Bluetooth button: click = power toggle, hover = devices list (connect / disconnect);
+  * Blur / Shadows switches call `aqua blur|shadows on|off`.
 
-Two layer-shell windows: "aqua-pill" (26×26 over the waybar spacer) and
-"aqua-cc" (the popover). Colours come from ~/.config/aqua/themes/<current>.conf,
-so the applet follows theme switches by itself (watches state.json).
-Debug: AQUA_CC_SHOW=1 shows the panel immediately (for screenshots).
+Two-layer-shell setup: "aqua-pill" (26×26 over the waybar spacer) and "aqua-cc" (the popover).
+Colours come from ~/.config/aqua/themes/<current>.conf + settings.conf, so the applet follows
+theme / blur / glass / shadows / power changes by itself (watches state.json + settings.conf).
+Debug: AQUA_CC_SHOW=1 shows the panel at start; event log → ~/.cache/aqua-cc.log.
 """
 import fcntl
 import json
@@ -32,6 +36,17 @@ HOME = Path.home()
 CFG = HOME / ".config/aqua"
 LOCK = CFG / ".cc.lock"
 LOG = HOME / ".cache/aqua-cc.log"
+AQUA_BIN = str(CFG / "bin/aqua")
+
+# ---------------------------------------------------------------- кнопки-плитки ---
+# Адаптивная сетка: до 4 кнопок в строке (1 → 100%, 2 → 50%, 3 → 33%, 4 → 25%),
+# больше 4 — переносятся на следующую строку. Добавляйте свои сюда (id, label, icon):
+# icon: "moon" | "leaf" | "bt" (см. ICON_FNS ниже), а обработчик — в on_button_press().
+BUTTONS = [
+    {"id": "night", "label": "Night", "icon": "moon"},
+    {"id": "power", "label": "Saving", "icon": "leaf"},
+    {"id": "bt", "label": "Bluetooth", "icon": "bt"},
+]
 
 
 def log(*a):
@@ -67,7 +82,7 @@ def read_theme():
 
 
 def read_settings():
-    d = {"blur": "on"}
+    d = {"blur": "on", "glass": "on", "shadows": "on", "power": "off"}
     p = CFG / "settings.conf"
     if p.exists():
         for line in p.read_text().splitlines():
@@ -76,6 +91,14 @@ def read_settings():
                 k, v = line.split("=", 1)
                 d[k.strip()] = v.strip()
     return d
+
+
+def effective(st):
+    power = st.get("power", "off") == "on"
+    blur = st.get("blur", "on") == "on" and not power
+    shadows = st.get("shadows", "on") == "on" and not power
+    glass = st.get("glass", "on") == "on" and blur
+    return blur, glass, shadows, power
 
 
 def rgba(hexstr, alpha=None):
@@ -174,6 +197,37 @@ def icon_pill(t):
     return _svg(body, size=12)
 
 
+def icon_moon(c):
+    return _svg(
+        f'<path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z" fill="none" '
+        f'stroke="{c}" stroke-width="1.8" stroke-linejoin="round"/>'
+    )
+
+
+def icon_leaf(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M5 19c0-7.5 4.5-12.5 14-13 0 9-5 14-13 14-.6 0-1-.4-1-1z"/>'
+        '<path d="M5 19c2.5-4.5 6.5-7.5 11.5-9.5"/></g>'
+    )
+
+
+def icon_bluetooth(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/></g>'
+    )
+
+
+def icon_chevron(c, down=True):
+    path = "M6 9l6 6 6-6" if down else "M9 6l6 6-6 6"
+    return _svg(f'<path d="{path}" fill="none" stroke="{c}" stroke-width="2.2" '
+                'stroke-linecap="round" stroke-linejoin="round"/>', size=12)
+
+
+ICON_FNS = {"moon": icon_moon, "leaf": icon_leaf, "bt": icon_bluetooth}
+
+
 # ------------------------------------------------------------------ system ---
 def read_battery():
     for d in sorted(Path("/sys/class/power_supply").glob("BAT*")):
@@ -230,6 +284,73 @@ def read_net():
     return True, False, "Disconnected", "offline"
 
 
+def nm_radio():
+    try:
+        out = subprocess.run(["nmcli", "-t", "radio", "wifi"], capture_output=True, text=True, timeout=3).stdout.strip()
+        return out.endswith("enabled")
+    except Exception:
+        return True
+
+
+def nm_wifi_list():
+    nets, seen = [], set()
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        for line in out.splitlines():
+            p = _nm_split(line)
+            if len(p) >= 4 and p[1].strip() and p[1].strip() not in seen:
+                seen.add(p[1].strip())
+                try:
+                    sig = int(p[2].strip() or 0)
+                except ValueError:
+                    sig = 0
+                nets.append((p[0].strip() == "*", p[1].strip(), sig, p[3].strip()))
+    except Exception:
+        pass
+    nets.sort(key=lambda x: (not x[0], -x[2]))
+    return nets
+
+
+def _bt(args, timeout=4):
+    try:
+        return subprocess.run(["bluetoothctl", *args], capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def bt_powered():
+    return "Powered: yes" in _bt(["show"], 3)
+
+
+def _parse_bt(out):
+    devs = []
+    for line in out.splitlines():
+        p = line.strip().split(" ", 2)
+        if len(p) >= 3 and p[0] == "Device":
+            devs.append((p[1], p[2]))
+    return devs
+
+
+def bt_connected_set():
+    return {mac for mac, _ in _parse_bt(_bt(["devices", "Connected"], 3))}
+
+
+def bt_devices():
+    devs, seen, out = [], set(), _parse_bt(_bt(["devices"], 3))
+    for mac, name in out:
+        if mac not in seen:
+            seen.add(mac)
+            devs.append((mac, name))
+    return devs
+
+
+def night_running():
+    return subprocess.run(["pgrep", "-x", "sunsetr"], capture_output=True).returncode == 0
+
+
 def read_volume():
     try:
         out = subprocess.run(
@@ -245,15 +366,30 @@ def read_volume():
 
 def set_volume(v):
     v = max(0.0, min(1.0, v))
-    subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v:.2f}"], capture_output=True)
+    subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v:.2f}"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if v > 0:
-        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True)
+        subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_async(cmd, timeout=20):
+    def work():
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=timeout)
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True).start()
+
+
+def notify_error(text):
+    subprocess.Popen(["notify-send", "-a", "aqua", "-u", "critical", "aqua", text],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # --------------------------------------------------------------------- css ---
 def build_css(t, st):
-    blur = st.get("blur", "on") == "on"
-    glass = st.get("glass", "off") == "on"
+    blur, glass, shadows, power = effective(st)
     if glass and t.get("mk_bg_glass"):
         bg = t["mk_bg_glass"]
     elif blur and t.get("mk_bg_blur"):
@@ -270,9 +406,11 @@ def build_css(t, st):
     if glass:
         tile_bg = "rgba(255,255,255,0.06)" if dark else "rgba(255,255,255,0.45)"
         rim = "rgba(255,255,255,0.16)" if dark else "rgba(255,255,255,0.85)"
+        hover_bg = "rgba(255,255,255,0.12)" if dark else "rgba(255,255,255,0.78)"
     else:
         tile_bg = "rgba(255,255,255,0.075)" if dark else "rgba(255,255,255,0.62)"
         rim = "rgba(255,255,255,0.10)" if dark else "rgba(255,255,255,0.75)"
+        hover_bg = "rgba(255,255,255,0.11)" if dark else "rgba(255,255,255,0.9)"
     return f"""
 window {{ background: transparent; }}
 .pill {{ border-radius: 999px; background: {dot_bg}; }}
@@ -282,16 +420,36 @@ window {{ background: transparent; }}
 .tile {{ background: {tile_bg}; border-radius: 18px; padding: 10px 12px; }}
 .sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
+.hint {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 scale {{ padding: 0; }}
 scale trough {{ min-height: 8px; border-radius: 4px; background: {track}; border: none; }}
 scale highlight {{ min-height: 8px; border-radius: 4px; background: {acc}; }}
 scale slider {{ min-width: 20px; min-height: 20px; border-radius: 999px; background: #ffffff;
                 box-shadow: 0 1px 4px rgba(0,0,0,0.30); margin: -6px 0; border: none; }}
+.btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px; }}
+.btn.hover {{ background: {hover_bg}; }}
+.btn.active {{ background: {acc}; }}
+.lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; }}
+.btn.active .lbl {{ color: #ffffff; }}
+.gear {{ border-radius: 12px; padding: 8px 10px; }}
+.gear.hover {{ background: {hover_bg}; }}
+.backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
+.swrow {{ border-radius: 10px; padding: 2px 2px; }}
+.sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
+.netrow {{ border-radius: 10px; padding: 6px 8px; }}
+.netrow.hover {{ background: {hover_bg}; }}
+.netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
+.netrow.active .title {{ color: {acc}; }}
+.netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
+switch {{ background: {track}; border-radius: 999px; min-width: 40px; min-height: 22px; border: none; }}
+switch:checked {{ background: {acc}; }}
+switch slider {{ min-width: 18px; min-height: 18px; border-radius: 999px; background: #ffffff;
+                 border: none; box-shadow: 0 1px 2px rgba(0,0,0,0.25); margin: 2px; }}
 """
 
 
 # ------------------------------------------------------------------- applet ---
-def layer_window(namespace, width, height, mt, mr, layer_above=True):
+def layer_window(namespace, width, height, mt, mr):
     win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
     win.set_app_paintable(True)
     vis = win.get_screen().get_rgba_visual()
@@ -301,9 +459,7 @@ def layer_window(namespace, width, height, mt, mr, layer_above=True):
     win.set_resizable(False)
     GtkLayerShell.init_for_window(win)
     GtkLayerShell.set_namespace(win, namespace)
-    GtkLayerShell.set_layer(
-        win, GtkLayerShell.Layer.OVERLAY if layer_above else GtkLayerShell.Layer.TOP
-    )
+    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
     for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.RIGHT):
         GtkLayerShell.set_anchor(win, edge, True)
     GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, mt)
@@ -313,6 +469,21 @@ def layer_window(namespace, width, height, mt, mr, layer_above=True):
     if width and height:
         win.set_size_request(width, height)
     return win
+
+
+def pointer_cursor(w):
+    """курсор-указатель на кликабельных элементах (GTK3: через GdkWindow)."""
+    def _realize(widget, *_):
+        try:
+            win = widget.get_window()
+            if win:
+                cur = Gdk.Cursor.new_from_name(widget.get_display(), "pointer")
+                if cur:
+                    win.set_cursor(cur)
+        except Exception:
+            pass
+        return False
+    w.connect("realize", _realize)
 
 
 class Indicator:
@@ -334,6 +505,23 @@ class Indicator:
         self._cur_bat = None
         self._cur_wifi = None
         self.vol_muted = False
+        # views / extra state
+        self.view = "main"
+        self.buttons = {}
+        self.syncing = False
+        self.bt_hover = False
+        self.bt_timer = 0
+        self.settings_hover = False
+        self.settings_close_src = None
+        self.settings_widgets = {}
+        self._cur_nets = None
+        self._cur_bt = None
+        self._wifi_hint_text = ""
+        self._bt_hint_text = ""
+        self._last_scan = 0.0
+        self._scanning = False
+        self._bt_switch = None
+        self._wifi_switch = None
 
         self.build_pill()
         self.build_panel()
@@ -361,28 +549,10 @@ class Indicator:
                 sig.append(0)
         return tuple(sig)
 
-    def apply_theme(self):
-        t = self.theme
-        st = self.settings
-        css = build_css(t, st)
-        if self.provider:
-            Gtk.StyleContext.remove_provider_for_screen(
-                Gdk.Screen.get_default(), self.provider
-            )
-        self.provider = Gtk.CssProvider()
-        self.provider.load_from_data(css.encode())
-        Gtk.StyleContext.add_provider_for_screen(
-            Gdk.Screen.get_default(),
-            self.provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-        )
-        self._build_icons()
-        self.pill_img.set_from_pixbuf(self.icons["pill"])
-        self.refresh()
-
     def _build_icons(self):
         """Один раз растрируем SVG-иконки под текущую тему (не парсим SVG на каждом кадре)."""
         ink = hexrgb(self.theme.get("ink", "#1d1e20"))
+        sub = hexrgb(self.theme.get("ink_secondary", "#6e6e73"))
         self.icons = {
             "pill": svg_pixbuf(icon_pill(self.theme)),
             "wifi_on": svg_pixbuf(icon_wifi(ink)),
@@ -390,11 +560,38 @@ class Indicator:
             "vol_mute": svg_pixbuf(icon_volume(ink, 0.0, muted=True)),
             "vol_low": svg_pixbuf(icon_volume(ink, 0.3)),
             "vol_high": svg_pixbuf(icon_volume(ink, 0.8)),
+            "chev_right": svg_pixbuf(icon_chevron(sub, False)),
+            "chev_down": svg_pixbuf(icon_chevron(sub, True)),
             "bat": {},
         }
+        for spec in BUTTONS:
+            fn = ICON_FNS[spec["icon"]]
+            self.icons[f"btn_{spec['id']}_n"] = svg_pixbuf(fn(sub))
+            self.icons[f"btn_{spec['id']}_a"] = svg_pixbuf(fn("#ffffff"))
         self._vol_cat = None
         self._cur_bat = None
         self._cur_wifi = None
+        self._cur_nets = None
+        self._cur_bt = None
+
+    def apply_theme(self):
+        t = self.theme
+        st = self.settings
+        css = build_css(t, st)
+        if self.provider:
+            Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.provider)
+        self.provider = Gtk.CssProvider()
+        self.provider.load_from_data(css.encode())
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        self._build_icons()
+        self.pill_img.set_from_pixbuf(self.icons["pill"])
+        if "chev" in self.settings_widgets:
+            self.settings_widgets["chev"].set_from_pixbuf(
+                self.icons["chev_down"] if self.revealer.get_reveal_child() else self.icons["chev_right"]
+            )
+        self.refresh()
 
     def tick(self):
         if self.panel_win.get_visible():
@@ -411,6 +608,25 @@ class Indicator:
         return True
 
     # --- widgets -----------------------------------------------------------
+    def mk_ev(self):
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        ev.add_events(
+            Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.BUTTON_PRESS_MASK
+        )
+        ev.connect("enter-notify-event", self.on_panel_enter)
+        ev.connect("motion-notify-event", self.on_panel_enter)
+        ev.connect("leave-notify-event", self.on_panel_leave)
+        pointer_cursor(ev)
+        return ev
+
+    def attach_hover(self, ev, widget):
+        ev.connect("enter-notify-event", lambda *_: (widget.get_style_context().add_class("hover"), False)[1])
+        ev.connect("leave-notify-event", lambda *_: (widget.get_style_context().remove_class("hover"), False)[1])
+
     def build_pill(self):
         self.pill_win = layer_window("aqua-pill", 26, 26, 14, 23)
         ev = Gtk.EventBox()
@@ -429,10 +645,10 @@ class Indicator:
         self.pill.pack_start(self.pill_img, True, True, 0)
         ev.add(self.pill)
         self.pill_win.add(ev)
-
         ev.connect("enter-notify-event", self.on_pill_enter)
         ev.connect("leave-notify-event", self.on_pill_leave)
         ev.connect("button-press-event", self.on_pill_click)
+        pointer_cursor(ev)
 
     def _row(self, title):
         box = Gtk.Box(spacing=12)
@@ -452,21 +668,61 @@ class Indicator:
 
     def build_panel(self):
         self.panel_win = layer_window("aqua-cc", 0, 0, 52, 26)
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         outer.get_style_context().add_class("panel")
         outer.set_size_request(300, -1)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.add_named(self.build_main_view(), "main")
+        self.stack.add_named(self.build_wifi_view(), "wifi")
+        self.stack.add_named(self.build_bt_view(), "bt")
+        outer.pack_start(self.stack, True, True, 0)
+
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        ev.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        ev.connect("enter-notify-event", self.on_panel_enter)
+        ev.connect("leave-notify-event", self.on_panel_leave)
+        ev.connect("motion-notify-event", self.on_panel_enter)
+        ev.add(outer)
+        self.panel_win.add(ev)
+        self.panel_ev = ev
+
+    # ---- main view
+    def build_main_view(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
 
         self.wifi_row, self.wifi_icon, self.wifi_val = self._row("Wi-Fi")
         self.bat_row, self.bat_icon, self.bat_val = self._row("Battery")
-
+        wifi_ev = self.mk_ev()
+        wifi_ev.add(self.wifi_row)
+        wifi_ev.connect("button-press-event", self.on_wifi_press)
         status_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         status_tile.get_style_context().add_class("tile")
-        status_tile.pack_start(self.wifi_row, False, False, 0)
+        status_tile.pack_start(wifi_ev, False, False, 0)
         status_tile.pack_start(self.bat_row, False, False, 0)
 
+        vol_tile = self.build_volume_tile()
+
+        # ---- адаптивная сетка кнопок (группа; редактируется через BUTTONS сверху файла)
+        self.buttons_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for i in range(0, len(BUTTONS), 4):
+            chunk = BUTTONS[i:i + 4]
+            grid = Gtk.Grid(column_homogeneous=True, column_spacing=8)
+            for col, spec in enumerate(chunk):
+                b = self._make_button(spec)
+                grid.attach(b["ev"], col, 0, 1, 1)
+            self.buttons_group.pack_start(grid, False, False, 0)
+
+        v.pack_start(status_tile, False, False, 0)
+        v.pack_start(vol_tile, False, False, 0)
+        v.pack_start(self.buttons_group, False, False, 0)
+        v.pack_start(self.build_settings(), False, False, 0)
+        return v
+
+    def build_volume_tile(self):
         vol_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         vol_tile.get_style_context().add_class("tile")
-
         vol_head = Gtk.Box()
         vl = Gtk.Label(label="Volume")
         vl.get_style_context().add_class("sub")
@@ -503,27 +759,298 @@ class Indicator:
         vol_row.pack_start(self.vol_icon, False, False, 0)
         vol_row.pack_start(self.scale, True, True, 0)
         vol_tile.pack_start(vol_row, False, False, 0)
+        return vol_tile
 
-        outer.pack_start(status_tile, False, False, 0)
-        outer.pack_start(vol_tile, False, False, 0)
+    def _make_button(self, spec):
+        ev = self.mk_ev()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.get_style_context().add_class("btn")
+        icon = Gtk.Image()
+        lbl = Gtk.Label(label=spec["label"])
+        lbl.get_style_context().add_class("lbl")
+        box.pack_start(icon, False, False, 0)
+        box.pack_start(lbl, False, False, 0)
+        ev.add(box)
+        self.attach_hover(ev, box)
+        ev.connect("button-press-event", lambda w, e, sid=spec["id"]: self.on_button_press(sid, e))
+        if spec["id"] == "bt":
+            ev.connect("enter-notify-event", self.on_bt_enter)
+            ev.connect("leave-notify-event", self.on_bt_leave)
+        d = {"ev": ev, "box": box, "icon": icon, "label": lbl, "spec": spec}
+        self.buttons[spec["id"]] = d
+        return d
 
-        ev = Gtk.EventBox()
-        ev.set_visible_window(False)
-        ev.add_events(
-            Gdk.EventMask.ENTER_NOTIFY_MASK
-            | Gdk.EventMask.LEAVE_NOTIFY_MASK
-            | Gdk.EventMask.POINTER_MOTION_MASK
-        )
-        ev.connect("enter-notify-event", self.on_panel_enter)
-        ev.connect("leave-notify-event", self.on_panel_leave)
-        ev.connect("motion-notify-event", self.on_panel_enter)
-        ev.add(outer)
-        self.panel_win.add(ev)
-        self.panel_ev = ev
+    # ---- settings expander (внизу, раскрывается при наведении)
+    def _switch_row(self, title, cb):
+        row = Gtk.Box(spacing=10)
+        row.get_style_context().add_class("swrow")
+        l = Gtk.Label(label=title)
+        l.get_style_context().add_class("sw-lbl")
+        l.set_xalign(0)
+        l.set_hexpand(True)
+        sw = Gtk.Switch()
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        sw.connect("enter-notify-event", self.on_panel_enter)
+        sw.connect("motion-notify-event", self.on_panel_enter)
+        sw.connect("leave-notify-event", self.on_panel_leave)
+        sw.connect("state-set", cb)
+        pointer_cursor(sw)
+        row.pack_start(l, True, True, 0)
+        row.pack_end(sw, False, False, 0)
+        return row, sw
+
+    def build_settings(self):
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        header_ev = self.mk_ev()
+        hbox = Gtk.Box(spacing=6)
+        hbox.get_style_context().add_class("gear")
+        lbl = Gtk.Label(label="Settings")
+        lbl.get_style_context().add_class("sub")
+        lbl.set_xalign(0)
+        lbl.set_hexpand(True)
+        chev = Gtk.Image()
+        hbox.pack_start(lbl, True, True, 0)
+        hbox.pack_end(chev, False, False, 0)
+        header_ev.add(hbox)
+        self.attach_hover(header_ev, hbox)
+        self.settings_widgets["chev"] = chev
+
+        self.revealer = Gtk.Revealer()
+        self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.revealer.set_transition_duration(160)
+        content_ev = self.mk_ev()
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        content.get_style_context().add_class("tile")
+        r1, self.blur_switch = self._switch_row("Blur — blur, liquid glass", self.on_switch)
+        r2, self.shadows_switch = self._switch_row("Shadows", self.on_switch)
+        content.pack_start(r1, False, False, 0)
+        content.pack_start(r2, False, False, 0)
+        content_ev.add(content)
+        self.revealer.add(content_ev)
+
+        header_ev.connect("enter-notify-event", self.on_settings_enter)
+        header_ev.connect("leave-notify-event", self.on_settings_leave)
+        content_ev.connect("enter-notify-event", self.on_settings_enter)
+        content_ev.connect("leave-notify-event", self.on_settings_leave)
+
+        wrap.pack_start(header_ev, False, False, 0)
+        wrap.pack_start(self.revealer, False, False, 0)
+        return wrap
+
+    # ---- wifi view (NetworkManager)
+    def _back_button(self):
+        ev = self.mk_ev()
+        box = Gtk.Box()
+        lbl = Gtk.Label(label="‹")
+        lbl.get_style_context().add_class("backlbl")
+        box.pack_start(lbl, True, True, 0)
+        ev.add(box)
+        ev.connect("button-press-event", lambda *_: (self.set_view("main"), True)[1])
+        return ev
+
+    def _view_header(self, title, switch_cb):
+        head = Gtk.Box(spacing=8)
+        back = self._back_button()
+        t = Gtk.Label(label=title)
+        t.get_style_context().add_class("value")
+        t.set_xalign(0)
+        t.set_hexpand(True)
+        sw = Gtk.Switch()
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        sw.connect("enter-notify-event", self.on_panel_enter)
+        sw.connect("motion-notify-event", self.on_panel_enter)
+        sw.connect("leave-notify-event", self.on_panel_leave)
+        sw.connect("state-set", switch_cb)
+        pointer_cursor(sw)
+        head.pack_start(back, False, False, 0)
+        head.pack_start(t, True, True, 0)
+        head.pack_end(sw, False, False, 0)
+        return head, sw
+
+    def build_wifi_view(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        head, self._wifi_switch = self._view_header("Wi-Fi", self.on_wifi_radio)
+        self.wifi_hint = Gtk.Label(label="")
+        self.wifi_hint.get_style_context().add_class("hint")
+        self.wifi_hint.set_xalign(0)
+        self.wifi_hint.set_line_wrap(True)
+        self.wifi_hint.set_max_width_chars(34)
+        self.wifi_listbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.wifi_listbox.get_style_context().add_class("tile")
+        v.pack_start(head, False, False, 0)
+        v.pack_start(self.wifi_hint, False, False, 0)
+        v.pack_start(self.wifi_listbox, False, False, 0)
+        self._cur_nets = None
+        return v
+
+    # ---- bluetooth view
+    def build_bt_view(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        head, self._bt_switch = self._view_header("Bluetooth", self.on_bt_power)
+        self.bt_hint = Gtk.Label(label="")
+        self.bt_hint.get_style_context().add_class("hint")
+        self.bt_hint.set_xalign(0)
+        self.bt_hint.set_line_wrap(True)
+        self.bt_hint.set_max_width_chars(34)
+        self.bt_listbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.bt_listbox.get_style_context().add_class("tile")
+        v.pack_start(head, False, False, 0)
+        v.pack_start(self.bt_hint, False, False, 0)
+        v.pack_start(self.bt_listbox, False, False, 0)
+        self._cur_bt = None
+        return v
+
+    # --- views / action handlers -------------------------------------------
+    def set_view(self, name):
+        if name == self.view and self.stack.get_visible_child_name() == name:
+            return
+        self.view = name
+        self.stack.set_visible_child_name(name)
+        log("view ->", name)
+        self._cur_nets = None
+        self._cur_bt = None
+        self.refresh()
+
+    def on_wifi_press(self, _w, event):
+        if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+            log("wifi right click")
+            self.set_view("wifi")
+            return True
+        return False
+
+    def on_button_press(self, sid, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+            return False
+        log("button", sid)
+        if sid == "night":
+            run_async([AQUA_BIN, "night", "toggle"])
+            self._after(900)
+        elif sid == "power":
+            run_async([AQUA_BIN, "power", "toggle"])
+            self._after(900)
+        elif sid == "bt":
+            def work():
+                cur = bt_powered()
+                _bt(["power", "on" if not cur else "off"], 5)
+            threading.Thread(target=work, daemon=True).start()
+            self._after(900)
+        return True
+
+    def _after(self, ms):
+        def cb():
+            self.refresh()
+            return False
+        GLib.timeout_add(ms, cb)
+
+    def on_bt_enter(self, *_):
+        self.bt_hover = True
+        if not self.bt_timer:
+            self.bt_timer = GLib.timeout_add(350, self._bt_hover_fire)
+        return False
+
+    def on_bt_leave(self, *_):
+        self.bt_hover = False
+        return False
+
+    def _bt_hover_fire(self):
+        self.bt_timer = 0
+        if self.bt_hover and self.view == "main":
+            log("bt hover -> view")
+            self.set_view("bt")
+        return False
+
+    def on_switch(self, sw, state):
+        if self.syncing:
+            return False
+        key = "blur" if sw is self.blur_switch else "shadows"
+        log("switch", key, "->", state)
+        run_async([AQUA_BIN, key, "on" if state else "off"])
+        self._after(900)
+        return False
+
+    def on_wifi_radio(self, sw, state):
+        if self.syncing:
+            return False
+        log("wifi radio ->", state)
+        run_async(["nmcli", "radio", "wifi", "on" if state else "off"])
+        self._after(1200)
+        return False
+
+    def on_bt_power(self, sw, state):
+        if self.syncing:
+            return False
+        log("bt power ->", state)
+        run_async(["bluetoothctl", "power", "on" if state else "off"])
+        self._after(1200)
+        return False
+
+    def on_net_click(self, ssid, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+            return False
+        log("connect ->", ssid)
+        self._wifi_hint_text = f"Подключение к «{ssid}»…"
+        self.wifi_hint.set_label(self._wifi_hint_text)
+
+        def work():
+            r = subprocess.run(["nmcli", "-w", "15", "dev", "wifi", "connect", ssid],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 0:
+                self._wifi_hint_text = ""
+            else:
+                err = (r.stderr or r.stdout).strip().splitlines()
+                notify_error(f"Не удалось подключиться к «{ssid}»" + (f": {err[-1]}" if err else ""))
+                self._wifi_hint_text = "Ошибка подключения (см. уведомление)"
+        threading.Thread(target=work, daemon=True).start()
+        self._after(2500)
+        return True
+
+    def on_disconnect_click(self, ssid, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+            return False
+        log("disconnect <-", ssid)
+        run_async(["nmcli", "connection", "down", "id", ssid])
+        self._after(1200)
+        return True
+
+    def on_bt_dev_click(self, mac, connected, event):
+        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+            return False
+        log("bt dev", mac, "connected" if connected else "connect")
+        run_async(["bluetoothctl", "disconnect" if connected else "connect", mac], timeout=12)
+        self._after(1500)
+        return True
+
+    def on_settings_enter(self, *_):
+        self.settings_hover = True
+        if not self.revealer.get_reveal_child():
+            self.revealer.set_reveal_child(True)
+            if "chev" in self.settings_widgets:
+                self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_down"])
+            log("settings open")
+        return False
+
+    def on_settings_leave(self, *_):
+        self.settings_hover = False
+        if self.settings_close_src:
+            return False
+
+        def check():
+            self.settings_close_src = None
+            if not self.settings_hover and self.revealer.get_reveal_child():
+                self.revealer.set_reveal_child(False)
+                if "chev" in self.settings_widgets:
+                    self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_right"])
+                log("settings close")
+            return False
+
+        self.settings_close_src = GLib.timeout_add(400, check)
+        return False
 
     # --- data --------------------------------------------------------------
     def refresh(self, *_):
-        """Сбор данных (nmcli/wpctl/sysfs) — в фоне, чтобы не блокировать GTK-цикл."""
+        """Сбор данных (nmcli/bluetoothctl/wpctl/sysfs) — в фоне, чтобы не блокировать GTK-цикл."""
         if self._reading:
             return False
         self._reading = True
@@ -531,18 +1058,44 @@ class Indicator:
         return False
 
     def _gather(self):
+        d = {"cap": None, "status": None, "net": (True, False, "Disconnected", "offline"), "vol": 0.0, "muted": False}
         try:
-            cap, status = read_battery()
-            net = read_net()
-            vol, muted = read_volume()
+            d["cap"], d["status"] = read_battery()
+            d["net"] = read_net()
+            d["vol"], d["muted"] = read_volume()
+            d["night"] = night_running()
+            d["bt_on"] = bt_powered()
+            d["st"] = read_settings()
+            if self.view == "wifi":
+                d["radio"] = nm_radio()
+                d["nets"] = nm_wifi_list() if d["radio"] else []
+            elif self.view == "bt":
+                if d["bt_on"]:
+                    if time.time() - self._last_scan > 5 and not self._scanning:
+                        self._scanning = True
+                        try:
+                            subprocess.run(["bluetoothctl", "--timeout", "3", "scan", "on"],
+                                           capture_output=True, timeout=6)
+                        except Exception:
+                            pass
+                        self._last_scan = time.time()
+                        self._scanning = False
+                    d["bt_devs"] = bt_devices()
+                    d["bt_conn"] = bt_connected_set()
+                else:
+                    d["bt_devs"], d["bt_conn"] = [], set()
         except Exception:
-            cap, status, net, vol, muted = None, None, (True, False, "Disconnected", "offline"), 0.0, False
-        GLib.idle_add(self._apply_data, cap, status, net, vol, muted)
+            pass
+        GLib.idle_add(self._apply_data, d)
 
-    def _apply_data(self, cap, status, net, vol, muted):
+    def _apply_data(self, d):
         self._reading = False
         ink = hexrgb(self.theme.get("ink", "#1d1e20"))
+        st = d.get("st") or read_settings()
+        self.settings = st
 
+        # батарея
+        cap, status = d.get("cap"), d.get("status")
         if self._cur_bat != (cap, status):
             self._cur_bat = (cap, status)
             if cap is None:
@@ -552,6 +1105,8 @@ class Indicator:
                 self.bat_val.set_label(f"{cap}% · {status}")
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, cap))
 
+        # сеть
+        net = d.get("net") or (True, False, "Disconnected", "offline")
         key = (net[1], net[2], net[3])
         if self._cur_wifi != key:
             self._cur_wifi = key
@@ -559,16 +1114,49 @@ class Indicator:
             self.wifi_val.set_label(f"{title} · {detail}" if detail else title)
             self.wifi_icon.set_from_pixbuf(self.icons["wifi_on" if connected else "wifi_off"])
 
-        self.vol_muted = muted
+        # громкость
+        self.vol_muted = d.get("muted", False)
         if not self.interacting:
-            pct = round(vol * 100)
+            pct = round(d.get("vol", 0.0) * 100)
             self.updating = True
             if int(round(self.scale.get_value())) != pct:
                 self.scale.set_value(pct)
             self.updating = False
             self.vol_val.set_label(f"{pct}%")
-            self._set_vol_icon(pct, muted)
+            self._set_vol_icon(pct, self.vol_muted)
+
+        # кнопки
+        self._update_buttons(st, d.get("night", False), d.get("bt_on", False))
+
+        # свитчи настроек (blur / shadows)
+        blur_on, _, shadows_on, _ = effective(st)
+        self.syncing = True
+        try:
+            if self.blur_switch.get_active() != blur_on:
+                self.blur_switch.set_active(blur_on)
+            if self.shadows_switch.get_active() != shadows_on:
+                self.shadows_switch.set_active(shadows_on)
+        finally:
+            self.syncing = False
+
+        if self.view == "wifi":
+            self._update_wifi_view(d, net)
+        elif self.view == "bt":
+            self._update_bt_view(d)
         return False
+
+    def _update_buttons(self, st, night_on, bt_on):
+        states = {"night": bool(night_on), "power": st.get("power", "off") == "on", "bt": bool(bt_on)}
+        for bid, b in self.buttons.items():
+            active = states.get(bid, False)
+            ctx = b["box"].get_style_context()
+            if active:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+            key = f"btn_{bid}_{'a' if active else 'n'}"
+            if key in self.icons:
+                b["icon"].set_from_pixbuf(self.icons[key])
 
     def _bat_icon(self, ink, cap):
         key = int(round(cap / 5.0) * 5)
@@ -591,7 +1179,6 @@ class Indicator:
         self._set_vol_icon(pct, muted=pct == 0)
         if self.updating:
             return
-        # не дёргаем wpctl на каждое событие перетаскивания: debounce 45 мс + асинхронный вызов
         self._pending_vol = pct / 100.0
         if not self._vol_timer:
             self._vol_timer = GLib.timeout_add(45, self._flush_volume)
@@ -602,13 +1189,111 @@ class Indicator:
         self._pending_vol = None
         if v is None:
             return False
-        subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v:.2f}"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if v > 0 and self.vol_muted:
-            subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        set_volume(v)
+        if v > 0:
             self.vol_muted = False
         return False
+
+    # ---- dynamic lists
+    def _net_row(self, ssid, meta, inuse=False, on_click=None):
+        ev = self.mk_ev()
+        box = Gtk.Box(spacing=8)
+        box.get_style_context().add_class("netrow")
+        if inuse:
+            box.get_style_context().add_class("active")
+        t = Gtk.Label(label=ssid)
+        t.get_style_context().add_class("title")
+        t.set_xalign(0)
+        t.set_hexpand(True)
+        t.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        m = Gtk.Label(label=meta)
+        m.get_style_context().add_class("meta")
+        m.set_xalign(1)
+        box.pack_start(t, True, True, 0)
+        box.pack_end(m, False, False, 0)
+        ev.add(box)
+        self.attach_hover(ev, box)
+        if on_click:
+            ev.connect("button-press-event", on_click)
+        return ev
+
+    def _clear_box(self, box):
+        for ch in box.get_children():
+            box.remove(ch)
+
+    def _update_wifi_view(self, d, net):
+        radio = d.get("radio", True)
+        self.syncing = True
+        try:
+            if self._wifi_switch.get_active() != radio:
+                self._wifi_switch.set_active(radio)
+        finally:
+            self.syncing = False
+        if not radio:
+            self.wifi_hint.set_label("Wi-Fi выключен")
+            self._cur_nets = None
+            self._clear_box(self.wifi_listbox)
+            return
+        if self._wifi_hint_text:
+            self.wifi_hint.set_label(self._wifi_hint_text)
+        else:
+            self.wifi_hint.set_label("Нажмите на сеть, чтобы подключиться")
+        nets = d.get("nets") or []
+        connected_ssid = net[2] if net[1] and net[0] else None
+        sig = (tuple(nets), connected_ssid)
+        if sig == self._cur_nets:
+            return
+        self._cur_nets = sig
+        self._clear_box(self.wifi_listbox)
+        if connected_ssid:
+            self.wifi_listbox.pack_start(
+                self._net_row(f"Отключиться от {connected_ssid}", "", inuse=False,
+                              on_click=lambda w, e, s=connected_ssid: self.on_disconnect_click(s, e)),
+                False, False, 0,
+            )
+        if not nets:
+            self.wifi_listbox.pack_start(
+                self._net_row("Сети не найдены", "", inuse=False, on_click=None), False, False, 0)
+        for inuse, ssid, signal, sec in nets[:7]:
+            meta = f"{signal}%" + (f" · {sec}" if sec else "")
+            self.wifi_listbox.pack_start(
+                self._net_row(ssid, meta, inuse=inuse,
+                              on_click=lambda w, e, s=ssid: self.on_net_click(s, e)),
+                False, False, 0)
+        self.wifi_listbox.show_all()
+
+    def _update_bt_view(self, d):
+        bt_on = d.get("bt_on", False)
+        self.syncing = True
+        try:
+            if self._bt_switch.get_active() != bt_on:
+                self._bt_switch.set_active(bt_on)
+        finally:
+            self.syncing = False
+        if not bt_on:
+            self.bt_hint.set_label("Bluetooth выключен")
+            self._cur_bt = None
+            self._clear_box(self.bt_listbox)
+            return
+        self.bt_hint.set_label("Поиск устройств… нажмите на устройство для подключения")
+        devs = d.get("bt_devs") or []
+        conn = d.get("bt_conn") or set()
+        sig = (tuple(devs), tuple(sorted(conn)))
+        if sig == self._cur_bt:
+            return
+        self._cur_bt = sig
+        self._clear_box(self.bt_listbox)
+        if not devs:
+            self.bt_listbox.pack_start(self._net_row("Устройства не найдены", "", on_click=None), False, False, 0)
+        ordered = sorted(devs, key=lambda x: (x[0] not in conn, x[1].lower()))[:8]
+        for mac, name in ordered:
+            is_conn = mac in conn
+            meta = "Connected" if is_conn else ""
+            self.bt_listbox.pack_start(
+                self._net_row(name or mac, meta, inuse=is_conn,
+                              on_click=lambda w, e, m=mac, c=is_conn: self.on_bt_dev_click(m, c, e)),
+                False, False, 0)
+        self.bt_listbox.show_all()
 
     # --- hover / click -----------------------------------------------------
     def show_panel(self):
@@ -626,6 +1311,13 @@ class Indicator:
             if not self.pill_hover and not self.panel_hover and not self.interacting:
                 log("hide")
                 self.panel_win.hide()
+                if self.view != "main":
+                    self.set_view("main")
+                if self.revealer.get_reveal_child():
+                    self.settings_hover = False
+                    self.revealer.set_reveal_child(False)
+                    if "chev" in self.settings_widgets:
+                        self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_right"])
             return False
 
         self.hide_src = GLib.timeout_add(260, check)
@@ -634,6 +1326,14 @@ class Indicator:
         log("pill enter")
         self.pill_hover = True
         self.pill.get_style_context().add_class("hover")
+        # повторное наведение на пилюлю всегда открывает главный вид со свёрнутыми настройками
+        if self.view != "main":
+            self.set_view("main")
+        if self.revealer.get_reveal_child():
+            self.settings_hover = False
+            self.revealer.set_reveal_child(False)
+            if "chev" in self.settings_widgets:
+                self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_right"])
         self.show_panel()
         return False
 
@@ -651,7 +1351,11 @@ class Indicator:
         return False
 
     def on_panel_leave(self, w, event=None):
-        # уход на дочерний виджет (GtkScale имеет своё под-окно) — это НЕ выход из панели
+        tag = "panel_ev" if w is getattr(self, "panel_ev", None) else w.__class__.__name__
+        if not w.get_mapped():
+            # виджет скрыт (например, сменили вкладку под курсором) — это не уход курсора
+            log(f"leave from unmapped {tag} (ignored)")
+            return False
         if (
             event is not None
             and w is getattr(self, "panel_ev", None)
@@ -659,7 +1363,7 @@ class Indicator:
         ):
             log("panel leave -> child (ignored)")
             return False
-        log("panel leave")
+        log("panel leave", tag)
         self.panel_hover = False
         self.schedule_hide()
         return False

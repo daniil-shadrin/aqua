@@ -40,6 +40,10 @@ fi
 for c in nmcli wpctl notify-send gsettings; do
     command -v "$c" >/dev/null 2>&1 || warn "нет $c — часть функций (Wi-Fi/громкость/уведомления) будет недоступна"
 done
+command -v bluetoothctl >/dev/null 2>&1 || warn "нет bluetoothctl (bluez-utils) — кнопка Bluetooth в контрол-центре будет недоступна"
+if ! command -v sunsetr >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/sunsetr" ]; then
+    warn "нет sunsetr — режим чтения (кнопка Night) не заработает: cargo install sunsetr"
+fi
 
 # ------------------------------------------------------------------ 2. движок темы --
 say "Ставлю движок aqua в $AQUA_DIR"
@@ -126,6 +130,7 @@ cat <<EOF
   • перезапустить niri/войти в сессию заново (чтобы применились spawn-at-startup и конфиг niri);
   • переключение темы: кнопка-солнце/луна в правом конце бара (или: aqua toggle, aqua apply light|dark);
   • контрол-центр: наведение на пилюлю → Wi-Fi / батарея / ползунок громкости;
-  • размытие: aqua blur on|off|toggle|status, настройки в ~/.config/aqua/settings.conf;
+  • контрол-центр: Wi-Fi (ПКМ — сети), Volume, кнопки Night / Saving / Bluetooth, внизу — Settings (Blur/Shadows);
+  • размытие/тени/энергосбережение/режим чтения: aqua blur|shadows|power|night on|off|toggle|status;
   • обновление темы: git pull && ./install.sh.
 EOF

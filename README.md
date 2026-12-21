@@ -16,6 +16,8 @@
 | ![light](docs/screenshots/desktop-light.jpg) | ![dark](docs/screenshots/desktop-dark.jpg) |
 | ![control center light](docs/screenshots/control-center-light.jpg) | ![control center dark](docs/screenshots/control-center-dark.jpg) |
 | ![spotlight](docs/screenshots/spotlight-light.jpg) | ![notification](docs/screenshots/notification-dark.jpg) |
+| ![settings](docs/screenshots/control-center-settings-dark.jpg) | ![wifi](docs/screenshots/control-center-wifi-dark.jpg) |
+| ![bt](docs/screenshots/control-center-bt-dark.jpg) | ![settings light](docs/screenshots/control-center-settings-light.jpg) |
 
 Обои (бесшовные по вертикали — верх и низ совпадают, стыка не видно):
 
@@ -43,8 +45,14 @@
   `wall_seamless=1` — вертикально/горизонтально бесшовные (петля по косинусу + завёрнутые ленты + периодический блюр).
 - **niri**: gaps 16, радиус окон 22, мягкие тени, спокойные рамки, цвет фона рабочих столов/обзора под тему
   (без серой полосы при перелистывании), тени слоёв через `layer-rule shadow`.
+- **Контрол-центр 2.0** (наведение на пилюлю): Wi-Fi (ПКМ → панель NetworkManager со списком сетей и
+  подключением), Battery, Volume, адаптивная сетка кнопок (Night / Saving / Bluetooth — редактируется
+  списком `BUTTONS` в начале `bin/aqua-cc`), раскрывающийся по наведению список настроек внизу
+  (Blur — размытие + liquid glass, Shadows — тени). Night — режим чтения через `sunsetr` (плавно),
+  Saving — энергосбережение (гасит blur, glass, тени), Bluetooth — клик вкл/выкл, наведение → поиск и
+  подключение устройств. В баре слева от трея — индикатор раскладки (`niri/language`).
 - **Утилиты**: `tools/ptr` — крошечный клиент виртуального указателя (`zwlr_virtual_pointer_v1`), чтобы
-  тестировать наведение/перетаскивание без живой мыши.
+  тестировать наведение/клики/перетаскивание без живой мыши.
 
 ## Зависимости
 
@@ -73,6 +81,8 @@ sudo pacman -S niri waybar fuzzel mako alacritty swaylock awww \
 | `wireplumber` (`wpctl`) | громкость |
 | `libnotify` (`notify-send`) | уведомления от `aqua` |
 | `fontconfig`, `gtk3`, `gdk-pixbuf2` | шрифты и рендер SVG-иконок |
+| `bluez` / `bluez-utils` (`bluetoothctl`) | кнопка Bluetooth в контрол-центре (опционально) |
+| `sunsetr` | режим чтения (`cargo install sunsetr`, опционально) |
 
 Шрифт **Inter** идёт в комплекте (`fonts/Inter*.ttf`, OFL) и ставится в `~/.local/share/fonts`.
 На других дистрибутивах названия пакетов отличаются — нужны те же программы/библиотеки.
@@ -122,6 +132,9 @@ aqua current              # текущая тема
 aqua reload               # перерисовать конфиги/обои и перезапустить приложения
 aqua blur on|off|toggle|status
 aqua glass on|off|toggle|status   # Liquid Glass: прозрачные фоны + блик на кромке
+aqua shadows on|off|toggle|status # тени окон/слоёв/бара
+aqua power on|off|toggle|status   # энергосбережение: гасит blur + glass + shadows
+aqua night on|off|toggle|status   # режим чтения (sunsetr, плавный вход/выход)
 aqua setting blur_passes 4   # blur_offset / blur_noise / blur_saturation
 aqua gen-wallpaper light     # перегенерировать обои темы
 ```
@@ -129,8 +142,10 @@ aqua gen-wallpaper light     # перегенерировать обои тем�
 - **Контрол-центр**: наведение на пилюлю (солнце/луна) в правом конце бара; клик — смена темы.
   Лог событий апплета: `~/.cache/aqua-cc.log`.
 - **Настройки** живут в `~/.config/aqua/settings.conf`: `blur=on|off` (размытие niri),
-  `glass=on|off` (Liquid Glass), `blur_passes/offset/noise/saturation`. Выключение blur убирает `blur{}`
-  и правила и возвращает непрозрачные фоны — если нужна экономия батареи.
+  `glass=on|off` (Liquid Glass), `shadows=on|off`, `power=on|off` (энергосбережение), `blur_passes/offset/noise/saturation`.
+  Всё это есть в поповере контрол-центра: кнопка Saving + переключатели Blur/Shadows в списке Settings.
+- **Режим чтения**: кнопка Night (или `aqua night toggle`) — плавный тёплый фильтр через `sunsetr`
+  (конфиг создаётся сам: 3600K, 1.2 с на вход/выход). Нужен `sunsetr` (`cargo install sunsetr`).
 - **Шрифты**: UI — Inter (`fc-match sans-serif` → Inter), терминал — JetBrainsMono Nerd Font 11
   (`~/.config/alacritty/alacritty.toml`).
 - **Обзор/скролл**: цвет фона рабочих столов и обзора берётся из темы (`niri_bg`), серой полосы нет.

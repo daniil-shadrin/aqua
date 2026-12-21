@@ -13,11 +13,7 @@
     }
 
     shadow {
-        on
-        softness {{niri_shadow_softness}}
-        spread {{niri_shadow_spread}}
-        offset x=0 y={{niri_shadow_y}}
-        color "{{niri_shadow_color}}"
+        {{niri_shadow_block}}
     }
 
     tab-indicator {
