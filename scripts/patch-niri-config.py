@@ -2,7 +2,7 @@
 """aqua: аккуратно дополняет ~/.config/niri/config.kdl тем, что нужно теме:
 
   * prefer-no-csd
-  * spawn-at-startup (waybar, aqua startup-wallpaper, aqua-cc, mako)
+  * spawn-at-startup (waybar, aqua startup-wallpaper, aqua-cc, mako, bluetooth off)
   * маркеры блока настроек внутри layout { } — // >>> aqua (managed …) … // <<< aqua
   * маркеры top-level блока эффектов в конце файла — // >>> aqua effects … // <<< aqua effects
 
@@ -54,6 +54,7 @@ spawns = [
     ("startup-wallpaper", f'spawn-at-startup "{AQUA}/bin/aqua" "startup-wallpaper"'),
     ("aqua-cc", f'spawn-at-startup "{AQUA}/bin/aqua-cc"'),
     ('"mako"', 'spawn-at-startup "mako"'),
+    ("bluetoothctl power off", 'spawn-at-startup "sh" "-c" "sleep 4; bluetoothctl power off"'),
 ]
 add_spawns = []
 for needle, line in spawns:

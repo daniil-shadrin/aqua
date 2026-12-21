@@ -75,10 +75,10 @@ def opaque(v):
 
 
 def effective(st):
-    """Действующие режимы: power saver гасит blur/shadows/glass; glass живёт только при blur;
-    transparency=off убирает прозрачность (непрозрачные фоны, без blur-эффектов)."""
+    """Действующие режимы: power saver гасит blur/shadows/glass/прозрачность; glass живёт только при
+    blur; transparency=off убирает прозрачность (непрозрачные фоны, без blur-эффектов)."""
     power = st.get("power", "off") == "on"
-    transparency = st.get("transparency", "on") == "on"
+    transparency = st.get("transparency", "on") == "on" and not power
     blur = st.get("blur", "on") == "on" and not power and transparency
     shadows = st.get("shadows", "on") == "on" and not power
     glass = st.get("glass", "on") == "on" and blur

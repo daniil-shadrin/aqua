@@ -673,3 +673,19 @@ mako теперь в слое `top`, а waybar в том же слое выст�
 - **Проверка**: `engine_test` 16/16 ok; UI — main (Battery `46% · Discharging · 90% health`), Wi-Fi вид
   со списком, назад, Power вид; ошибок в stderr нет. `~/.config/aqua/bin/__pycache__` удалён.
 
+## pass 39 — энергосбережение гасит прозрачность; ползунок микрофона при первом открытии
+
+- **Saving (power=on) теперь отключает и прозрачность**: `effective()` в движке и апплете —
+  `transparency = (transparency == "on") and not power` (как и для blur). Итог при `aqua power on`:
+  waybar/fuzzel/панель непрозрачные (`#26272bff`), alacritty `opacity = 1.0`, `blur { off }`, 0 layer-rule,
+  тени off. В панели: тумблер Transparency показывает выкл (клик игнорируется — `transparency locked by
+  power saving`), строка Blur скрыта (`_sync_blur_row` смотрит на действующую прозрачность, синк при
+  смене `self._tr_eff` в `_apply_data`). При `power off` всё возвращается (свойства прозрачности не
+  сбрасываются, в отличие от blur при переключении Transparency).
+- **Ползунок микрофона после ребута**: если при старте `wpctl` ещё не отдал sink/source (PipeWire не
+  готов), `_vol_cached` хранил `None` и группа Microphone оставалась скрытой до 10-секундного тика.
+  Теперь `_gather` перечитывает громкость каждый тик, пока значение `None`; при появлении источника
+  (`mic_ok` False→True) сбрасывается укладка ползунка (`lay/w/kx`) и `_slider_sync_idle` перекладывает
+  дорожку/кноб после allocation. Проверено: сразу после перезапуска апплета при первом открытии панели
+  у Microphone видны дорожка, заливка и кноб.
+
