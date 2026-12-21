@@ -688,7 +688,7 @@ def apply(name, wallpaper=True, notify=True):
             die(f"{tmpl}: не заполнены плейсхолдеры: {', '.join(sorted(set(left)))}")
         changed |= write_atomic(target, text)
 
-    changed |= render_niri(vars_)
+    niri_changed = render_niri(vars_)
     ensure_gtk4_symlink()
     write_state(theme=theme["name"])
 
@@ -700,6 +700,9 @@ def apply(name, wallpaper=True, notify=True):
 
     if changed:
         reload_apps(notify=notify)
+    elif niri_changed and notify:
+        # niri сам перечитывает config.kdl — перезапуск waybar/mako не нужен
+        send_notify("Theme reloaded", 2500, "aqua")
     ensure_cc()
     return theme
 

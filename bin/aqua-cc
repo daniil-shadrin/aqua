@@ -92,15 +92,26 @@ def read_theme(settings=None):
     return t
 
 
+_SET_CACHE = {"mtime": None, "data": None}
+
+
 def read_settings():
-    d = {"blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off"}
     p = CFG / "settings.conf"
-    if p.exists():
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        mt = None
+    if _SET_CACHE["mtime"] == mt and _SET_CACHE["data"] is not None:
+        return dict(_SET_CACHE["data"])
+    d = {"blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off"}
+    if mt is not None:
         for line in p.read_text().splitlines():
             line = line.strip()
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
                 d[k.strip()] = v.strip()
+    _SET_CACHE["mtime"] = mt
+    _SET_CACHE["data"] = dict(d)
     return d
 
 
@@ -281,27 +292,43 @@ ICON_FNS = {"moon": icon_moon, "leaf": icon_leaf, "bt": icon_bluetooth, "power":
 
 
 # ------------------------------------------------------------------ system ---
+_BAT = {"dir": None, "checked": False, "health": None}
+
+
+def _bat_dir():
+    """Каталог BAT* в sysfs (кэшируется; glob только при первом вызове/пропаже)."""
+    d = _BAT["dir"]
+    if d and d.exists():
+        return d
+    dirs = sorted(Path("/sys/class/power_supply").glob("BAT*"))
+    _BAT["dir"] = dirs[0] if dirs else None
+    _BAT["checked"] = True
+    return _BAT["dir"]
+
+
 def read_battery():
-    """(cap %, status, health % | None) из sysfs: здоровье = full / design."""
-    for d in sorted(Path("/sys/class/power_supply").glob("BAT*")):
-        try:
-            cap = int((d / "capacity").read_text().strip())
-            status = (d / "status").read_text().strip()
-            health = None
-            for full_n, design_n in (("energy_full", "energy_full_design"),
-                                     ("charge_full", "charge_full_design")):
-                try:
-                    full = int((d / full_n).read_text().strip())
-                    design = int((d / design_n).read_text().strip())
-                    if design > 0 and full > 0:
-                        health = int(round(full * 100.0 / design))
-                        break
-                except Exception:
-                    continue
-            return cap, status, health
-        except Exception:
-            continue
-    return None, None, None
+    """(cap %, status, health % | None) из sysfs: здоровье = full / design (считается один раз)."""
+    d = _bat_dir()
+    if d is None:
+        return None, None, None
+    try:
+        cap = int((d / "capacity").read_text().strip())
+        status = (d / "status").read_text().strip()
+    except Exception:
+        return None, None, None
+    if _BAT["health"] is None and not _BAT.get("health_done"):
+        for full_n, design_n in (("energy_full", "energy_full_design"),
+                                 ("charge_full", "charge_full_design")):
+            try:
+                full = int((d / full_n).read_text().strip())
+                design = int((d / design_n).read_text().strip())
+                if design > 0 and full > 0:
+                    _BAT["health"] = int(round(full * 100.0 / design))
+                    break
+            except Exception:
+                continue
+        _BAT["health_done"] = True
+    return cap, status, _BAT["health"]
 
 
 def _nm_split(line):
@@ -321,6 +348,22 @@ def _nm_split(line):
     return out
 
 
+def _nm_dev_status():
+    """Проводное подключение -> (is_wifi=False, connected=True, title, 'connected') или None."""
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev"],
+            capture_output=True, text=True, timeout=3,
+        ).stdout
+        for line in out.splitlines():
+            p = _nm_split(line)
+            if len(p) >= 3 and p[0] == "ethernet" and p[1] == "connected":
+                return False, True, p[2] or "Ethernet", "connected"
+    except Exception:
+        pass
+    return None
+
+
 def read_net():
     """-> (is_wifi, connected, title, detail)"""
     try:
@@ -334,18 +377,7 @@ def read_net():
                 return True, True, (p[1].strip() or "Hidden network"), f"{p[2].strip()}%"
     except Exception:
         pass
-    try:
-        out = subprocess.run(
-            ["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev"],
-            capture_output=True, text=True, timeout=3,
-        ).stdout
-        for line in out.splitlines():
-            p = _nm_split(line)
-            if len(p) >= 3 and p[0] == "ethernet" and p[1] == "connected":
-                return False, True, p[2] or "Ethernet", "connected"
-    except Exception:
-        pass
-    return True, False, "Disconnected", "offline"
+    return _nm_dev_status() or (True, False, "Disconnected", "offline")
 
 
 def nm_radio():
@@ -1243,6 +1275,8 @@ class Indicator:
         log("view ->", name)
         self._cur_nets = None
         self._cur_bt = None
+        self._net_cached = None
+        self._vol_cached = None
         self.refresh()
 
     def on_wifi_row_click(self, button):
@@ -1493,29 +1527,41 @@ class Indicator:
              "vol": 0.0, "muted": False, "mic_vol": 0.0, "mic_muted": False, "mic_ok": False}
         try:
             d["cap"], d["status"], d["health"] = read_battery()
-            self._tickn += 1
-            # net/volume: внешние утилиты (nmcli/wpctl) — не чаще раза в 2 тика (5 с),
-            # в видах Wi-Fi/после действий (_after сбрасывает кэш) — свежие каждый раз
-            fresh = self.view != "main" or self._tickn % 4 == 0
-            if fresh or self._net_cached is None:
-                self._net_cached = read_net()
-            d["net"] = self._net_cached
-            if fresh or self._vol_cached is None:
+            tn = self._tickn = self._tickn + 1
+            view = self.view
+            # сеть: nmcli только в main/wifi; в bt/power показывается кэш (в них сеть не видна)
+            if view in ("main", "wifi"):
+                if view == "wifi" or self._net_cached is None or tn % 4 == 0:
+                    self._net_cached = read_net()
+                d["net"] = self._net_cached
+            elif self._net_cached is not None:
+                d["net"] = self._net_cached
+            # громкость (wpctl): раз в 4 тика (~10 с); свежо после действий и смены вида (кэш сброшен)
+            if self._vol_cached is None or tn % 4 == 0:
                 self._vol_cached = {"out": read_volume(SINK), "mic": read_volume(SOURCE)}
             ov, om = self._vol_cached["out"]
             mv, mm = self._vol_cached["mic"]
             d["vol"], d["muted"] = (ov or 0.0), om
             d["mic_vol"], d["mic_muted"], d["mic_ok"] = (mv or 0.0), mm, mv is not None
-            if self._night_cached is None or self._tickn % 3 == 1:
+            if view != "power" and (self._night_cached is None or tn % 3 == 1):
                 self._night_cached = night_running()
-            d["night"] = self._night_cached
-            if self.view == "bt" or self._bt_cached is None or self._tickn % 3 == 0:
+            d["night"] = bool(self._night_cached)
+            if view != "power" and (view == "bt" or self._bt_cached is None or tn % 3 == 0):
                 self._bt_cached = bt_powered()   # bluetoothctl show — не на каждом тике
-            d["bt_on"] = self._bt_cached
+            d["bt_on"] = bool(self._bt_cached)
             d["st"] = read_settings()
-            if self.view == "wifi":
+            if view == "wifi":
                 d["radio"] = nm_radio()
                 d["nets"] = nm_wifi_list() if d["radio"] else []
+                # сеть берём из того же списка (без второго nmcli dev wifi)
+                if d["radio"]:
+                    cur = next((n for n in d["nets"] if n[0]), None)
+                    if cur:
+                        d["net"] = (True, True, cur[1] or "Hidden network", f"{cur[2]}%")
+                    else:
+                        d["net"] = _nm_dev_status() or (True, False, "Disconnected", "offline")
+                else:
+                    d["net"] = _nm_dev_status() or (True, False, "Disconnected", "offline")
             elif self.view == "bt":
                 if d["bt_on"]:
                     # скан — отдельным потоком (не блокируем сбор данных), устройства читаем из кэша
