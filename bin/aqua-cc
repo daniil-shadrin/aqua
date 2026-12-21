@@ -750,7 +750,7 @@ class Indicator:
         knob.show()
 
     def build_panel(self):
-        self.panel_win = layer_window("aqua-cc", 0, 0, 52, 26)
+        self.panel_win = layer_window("aqua-cc", 0, 0, 60, 16)  # как у окон: top 60 (бар+gaps), right 16
         self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.outer.get_style_context().add_class("panel")
         self.outer.set_size_request(300, -1)
