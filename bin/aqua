@@ -345,7 +345,9 @@ def write_state(**kw):
 
 # -------------------------------------------------------------------- niri ---
 def effects_block(vars_):
-    """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, уведомления, контрол-центр)."""
+    """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, контрол-центр).
+    Уведомления (mako) намеренно без backdrop-blur: его прямоугольник просвечивал бы в зазорах
+    и скруглениях между карточками; тени/скругление для них остаются."""
     st = read_settings()
     blur_on, _, shadows_on, _, _ = effective(st)
     shadow = vars_.get("shadow_cool", "#00000047")
@@ -403,8 +405,6 @@ def effects_block(vars_):
 {blur_rule('^waybar$', False)}
 
 {blur_rule('^launcher$')}
-
-{blur_rule('^notifications$')}
 
 {blur_rule('^aqua-cc$')}
 
