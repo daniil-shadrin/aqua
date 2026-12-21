@@ -903,7 +903,7 @@ class Indicator:
         self.slider_knob.get_style_context().add_class("sknob")
         self.slider_knob.set_size_request(20, 20)
         self.slider.put(self.slider_knob, 0, 0)
-        self.slider.connect("size-allocate", lambda *_: (self._slider_sync(), False)[1])
+        self.slider.connect("size-allocate", lambda w, a: (self._slider_sync(a.width, a.height), False)[1])
         self.add_hit(self.slider, on_click=self.on_slider_press, hover=False, cursor=False)
         vol_row.pack_start(self.slider, True, True, 0)
         vol_tile.pack_start(vol_row, False, False, 0)
@@ -1247,6 +1247,7 @@ class Indicator:
                 self._slider_sync()
             self._set_label(self.vol_val, f"{pct}%")
             self._set_vol_icon(pct, self.vol_muted)
+        self._slider_sync()
 
         # кнопки
         self._update_buttons(st, d.get("night", False), d.get("bt_on", False))
@@ -1314,12 +1315,14 @@ class Indicator:
             self._vol_cat = cat
             self.vol_icon.set_from_pixbuf(self.icons[cat])
 
-    def _slider_sync(self):
+    def _slider_sync(self, W=None, H=None):
         """Позиция кноба/заливки: центр кноба = r + v*(W-2r); клик в x даёт v=(x-tx-r)/(W-2r)."""
         if not hasattr(self, "slider_knob"):
             return
-        W = self.slider.get_allocated_width()
-        H = self.slider.get_allocated_height()
+        if W is None:
+            W = self.slider.get_allocated_width()
+        if H is None:
+            H = self.slider.get_allocated_height()
         if W <= 20 or H <= 8:
             return
         r = 10.0
@@ -1513,6 +1516,11 @@ class Indicator:
         self.refresh()
         # у видов нет собственных GdkWindow, поэтому показываем только окно панели
         self.panel_win.show()
+        GLib.idle_add(self._slider_sync_idle)
+
+    def _slider_sync_idle(self):
+        self._slider_sync()
+        return False
 
     def schedule_hide(self):
         if self.hide_src:
