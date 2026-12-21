@@ -636,9 +636,7 @@ class Indicator:
         self.settings_open = False # логическое состояние (список открыт/открывается)
         self._mic_ok_prev = None   # для форс-переукладки ползунка при появлении источника
         self._tr_eff = None        # действующая прозрачность (для синка строки Blur)
-        self._mako_geom_src = 0    # debounce-таймер пересчёта позиции уведомлений под панелью
-        self._mako_pending = False # ждём первый size-allocate, чтобы включить режим без «прыжка» сверху
-        self._mako_mode_on = False
+        self._mako_mode_on = False # включён ли mako-режим panel (уведомления слева от панели)
         self._cur_bat = None
         self._cur_wifi = None
         self.vol_muted = False
@@ -672,6 +670,7 @@ class Indicator:
 
         self.pill_win.show_all()
         self.panel_win.hide()
+        self._makoctl("mode", "-r", "panel", sync=True)   # сброс залипшего режима с прошлой сессии
         GLib.timeout_add(1500, self.watch)
         GLib.timeout_add(2500, self.tick)
         if os.environ.get("AQUA_CC_SHOW"):
@@ -743,8 +742,6 @@ class Indicator:
             self.sliders[key]["kx"] = -1
             self._slider_sync(key)
         self._sync_accent_ui()
-        if self.panel_win.get_visible():
-            self._schedule_mako_geom(250)
         if "chev" in self.settings_widgets:
             self.settings_widgets["chev"].set_from_pixbuf(
                 self.icons["chev_down"] if self._settings_open() else self.icons["chev_right"]
@@ -949,7 +946,6 @@ class Indicator:
         self.panel_win.connect("button-press-event", self.on_panel_click)
         self.panel_win.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
         self.panel_win.connect("button-release-event", self.on_panel_release)
-        self.panel_win.connect("size-allocate", self._on_panel_alloc)
         # показать всё, кроме настроек и второстепенных видов (panel_win.show() без show_all)
         self.outer.show_all()
         self.settings_clip.hide()
@@ -2005,86 +2001,11 @@ class Indicator:
             pass
 
     def mako_panel(self, on):
-        """Режим mako panel: уведомления под открытой панелью (или возврат в правый верхний угол)."""
-        if not on:
-            if self._mako_geom_src:
-                GLib.source_remove(self._mako_geom_src)
-                self._mako_geom_src = 0
-            self._mako_pending = False
-            if self._mako_mode_on:
-                self._mako_mode_on = False
-                self._makoctl("mode", "-r", "panel")
+        """Режим mako panel: уведомления слева от открытой панели; при скрытии — сразу обратно."""
+        if on == self._mako_mode_on:
             return
-        # включаем режим только ПОСЛЕ того, как прописали правильный outer-margin под высоту панели,
-        # иначе на кадр уведомление оказывается сверху как раньше
-        self._mako_pending = True
-        _w, h = self.panel_win.get_size()
-        if h > 50:
-            self._mako_geom_apply(initial=True)
-
-    def _on_panel_alloc(self, *_):
-        if not self.panel_win.get_visible():
-            return
-        if self._mako_pending:
-            self._mako_geom_apply(initial=True)
-        elif self._mako_mode_on:
-            self._schedule_mako_geom(160)
-
-    def _schedule_mako_geom(self, ms=160):
-        if self._mako_geom_src:
-            GLib.source_remove(self._mako_geom_src)
-        self._mako_geom_src = GLib.timeout_add(ms, self._mako_geom_apply)
-
-    def _mako_geom_apply(self, initial=False):
-        self._mako_geom_src = 0
-        if not self.panel_win.get_visible():
-            return False
-        _w, h = self.panel_win.get_size()
-        if h <= 50:
-            return False
-        # панель: top 60; нижний край = 60 + h; верх тоста = outer_top + strut 44 → outer_top = h + 28
-        top = max(16, int(h) + 28)
-        path = HOME / ".config/mako/config"
-        try:
-            text = path.read_text()
-        except OSError:
-            return False
-        lines = text.splitlines()
-        out, in_sec, seen = [], False, False
-        for ln in lines:
-            t = ln.strip()
-            if t.startswith("["):
-                if in_sec and not seen:
-                    out.append(f"outer-margin={top},16,0,0")
-                    seen = True
-                in_sec = (t == "[mode=panel]")
-                out.append(ln)
-                continue
-            if in_sec and t.startswith("outer-margin="):
-                out.append(f"outer-margin={top},16,0,0")
-                seen = True
-            else:
-                out.append(ln)
-        if in_sec and not seen:
-            out.append(f"outer-margin={top},16,0,0")
-        new = "\n".join(out) + "\n"
-        changed = new != text
-        if changed:
-            try:
-                path.write_text(new)
-            except OSError:
-                return False
-            log("mako panel top", top)
-        if initial and self._mako_pending:
-            # строгая очерёдность: сначала reload конфига, затем включение режима
-            self._mako_pending = False
-            self._mako_mode_on = True
-            if changed:
-                self._makoctl("reload", sync=True)
-            self._makoctl("mode", "-a", "panel", sync=True)
-        elif changed and self._mako_mode_on:
-            self._makoctl("reload")
-        return False
+        self._mako_mode_on = on
+        self._makoctl("mode", "-a" if on else "-r", "panel", sync=True)
 
     def show_panel(self):
         log("show_panel")
