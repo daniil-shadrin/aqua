@@ -552,6 +552,7 @@ class Indicator:
         self._vol_cat = None
         self._vol_val = 0.0        # отображаемое значение ползунка 0..100 (float, кноб точно под курсором)
         self._ptr = (0.0, 0.0)     # последние координаты указателя в окне панели
+        self._blur_src = 0         # источник анимации раскрытия строки Blur
         self._cur_bat = None
         self._cur_wifi = None
         self.vol_muted = False
@@ -684,7 +685,17 @@ class Indicator:
                     continue
                 tx, ty = w.translate_coordinates(self.outer, 0, 0)
                 a = w.get_allocation()
-                if tx <= x < tx + a.width and ty <= y < ty + a.height:
+                y0, y1 = ty, ty + a.height
+                cl = d.get("clip")
+                if cl is not None:
+                    if not cl.get_mapped() or not cl.get_visible():
+                        continue
+                    cy = cl.translate_coordinates(self.outer, 0, 0)[1]
+                    y0 = max(y0, cy)
+                    y1 = min(y1, cy + cl.get_allocated_height())
+                    if y1 <= y0:
+                        continue
+                if tx <= x < tx + a.width and y0 <= y < y1:
                     return d
         return None
 
@@ -997,15 +1008,30 @@ class Indicator:
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         content.get_style_context().add_class("tile")
         self.settings_content = content
-        r1 = self._toggle_row("Blur", "blur", lambda on: self.set_setting("blur", on))
-        r2 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
-        r3 = self._toggle_row("Transparency", "transparency", lambda on: self.set_setting("transparency", on))
+        r1 = self._toggle_row("Transparency", "transparency", self.on_transparency_toggle)
+        r2 = self._toggle_row("Blur", "blur", lambda on: self.set_setting("blur", on))
+        # Blur живёт в клип-контейнере (GtkScrolledWindow без скроллбаров, сквозной для указателя):
+        # при выключенной Transparency строка скрыта, при включении «выезжает» из-под Transparency
+        self.blur_row = r2
+        self.blur_clip = Gtk.ScrolledWindow()
+        self.blur_clip.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+        self.blur_clip.set_shadow_type(Gtk.ShadowType.NONE)
+        self.blur_clip.set_propagate_natural_height(False)
+        self.blur_clip.set_min_content_height(0)
+        self.blur_clip.set_size_request(-1, 0)
+        self.blur_clip.add(r2)
+        self.blur_clip.connect("map-event", lambda *_: (GLib.idle_add(self._blur_pass_through), False)[1])
+        r3 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
         r4 = self._accent_row()
         content.pack_start(r1, False, False, 0)
-        content.pack_start(r2, False, False, 0)
+        content.pack_start(self.blur_clip, False, False, 0)
         content.pack_start(r3, False, False, 0)
         content.pack_start(r4, False, False, 0)
 
+        # hit строки Blur ограничиваем видимой областью клип-контейнера
+        for d in self.hits.get("main", []):
+            if d["w"] is self.blur_row:
+                d["clip"] = self.blur_clip
         wrap.pack_start(hbox, False, False, 0)
         wrap.pack_start(content, False, False, 0)
         return wrap
@@ -1137,11 +1163,89 @@ class Indicator:
         else:
             self._open_settings()
 
+    def _blur_row_height(self):
+        _mn, nat = self.blur_row.get_preferred_height()
+        return max(1, int(nat))
+
+    def _blur_pass_through(self):
+        """Окна клип-контейнера не должны перехватывать указатель (клики идут в окно панели)."""
+        try:
+            wins = [self.blur_clip.get_window()]
+        except Exception:
+            wins = [None]
+        def walk(w):
+            if w is None:
+                return
+            w.set_pass_through(True)
+            for c in (w.get_children() or []):
+                walk(c)
+        for w in wins:
+            walk(w)
+        return False
+
+    def _sync_blur_row(self):
+        """Мгновенно привести видимость строки Blur к состоянию Transparency (без анимации)."""
+        on = self.settings.get("transparency", "on") != "off"
+        if self._blur_src:
+            GLib.source_remove(self._blur_src)
+            self._blur_src = 0
+        if on:
+            self.blur_clip.set_size_request(-1, self._blur_row_height())
+            self.blur_clip.show_all()
+            GLib.idle_add(self._blur_pass_through)
+        else:
+            self.blur_clip.set_size_request(-1, 0)
+            self.blur_clip.hide()
+
+    def on_transparency_toggle(self, on):
+        self.set_setting("transparency", on)
+        # строка Blur выезжает из-под Transparency / уезжает обратно
+        self._animate_blur(on)
+
+    def _animate_blur(self, show):
+        if self._blur_src:
+            GLib.source_remove(self._blur_src)
+            self._blur_src = 0
+        row_h = self._blur_row_height()
+        if show:
+            self.blur_clip.set_size_request(-1, 0)
+            self.blur_clip.show_all()
+            GLib.idle_add(self._blur_pass_through)
+            start, end = 0.0, float(row_h)
+        else:
+            start = float(self.blur_clip.get_allocated_height() or row_h)
+            end = 0.0
+        if abs(end - start) < 0.5:
+            self.blur_clip.set_size_request(-1, int(end))
+            if not show:
+                self.blur_clip.hide()
+            return
+        steps = 9
+        state = {"i": 0}
+        def tick():
+            state["i"] += 1
+            t = state["i"] / steps
+            e = 1 - (1 - t) ** 3  # ease-out
+            h = start + (end - start) * e
+            self._guard_resize(300)
+            self.blur_clip.set_size_request(-1, max(0, int(round(h))))
+            if state["i"] >= steps:
+                self._blur_src = 0
+                self.blur_clip.set_size_request(-1, int(end))
+                if not show:
+                    self.blur_clip.hide()
+                self._guard_resize(450)
+                return False
+            return True
+        self._guard_resize(450)
+        self._blur_src = GLib.timeout_add(16, tick)
+
     def _open_settings(self):
         if self._settings_open():
             return
         self._guard_resize()
         self.settings_content.show_all()
+        self._sync_blur_row()
         if "chev" in self.settings_widgets:
             self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_down"])
         log("settings open")
