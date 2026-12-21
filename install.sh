@@ -114,6 +114,18 @@ fi
 say "niri config: маркеры aqua, spawn-at-startup, prefer-no-csd"
 python3 "$REPO/scripts/patch-niri-config.py" "$XDG_CFG/niri/config.kdl"
 
+# ------------------------------------------------------------------ 7b. nm-applet --
+if [ -f /etc/xdg/autostart/nm-applet.desktop ]; then
+    say "Отключаю nm-applet в трее (Wi-Fi управляется из панели aqua-cc)"
+    mkdir -p "$XDG_CFG/autostart"
+    NM_DESK="$XDG_CFG/autostart/nm-applet.desktop"
+    if [ ! -f "$NM_DESK" ]; then
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=NetworkManager Applet' \
+            'Comment=Отключено темой aqua: Wi-Fi управляется из панели aqua-cc' 'Hidden=true' > "$NM_DESK"
+    fi
+    pkill -x nm-applet 2>/dev/null || true
+fi
+
 # ------------------------------------------------------------------ 8. применить ---
 THEME="light"
 if [ -f "$AQUA_DIR/state.json" ]; then

@@ -29,6 +29,12 @@ for l in aqua toggle-theme; do
     fi
 done
 
+NM_DESK="$XDG_CFG/autostart/nm-applet.desktop"
+if [ -f "$NM_DESK" ] && grep -q "темой aqua" "$NM_DESK" 2>/dev/null; then
+    say "Возвращаю автозапуск nm-applet"
+    rm -f "$NM_DESK"
+fi
+
 if [ -f "$XDG_CFG/fontconfig/fonts.conf.aqua-bak" ]; then
     say "Возвращаю прежний fontconfig (fonts.conf.aqua-bak)"
     mv "$XDG_CFG/fontconfig/fonts.conf.aqua-bak" "$XDG_CFG/fontconfig/fonts.conf"

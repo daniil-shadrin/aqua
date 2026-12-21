@@ -23,7 +23,8 @@
 - **Контрол-центр (`aqua-cc`)** — GTK3 + gtk-layer-shell, открывается наведением на пилюлю, клик по
   пилюле переключает тему light ↔ dark:
   - **Wi-Fi** (nmcli): клик/ПКМ → вид NetworkManager — переключатель радио, список сетей, подключение
-    и «Отключиться»; **Battery** (sysfs); **Volume** (wpctl, горизонтальный ползунок);
+    и «Отключиться»; **Battery** (sysfs); **Volume** и **Microphone** (wpctl, два ползунка
+    с тумблерами mute: включённый тумблер = заглушено, при перетаскивании ползунка mute снимается);
   - кнопки (адаптивная сетка, список `BUTTONS` в начале `bin/aqua-cc`):
     **Night** — режим чтения через `sunsetr` (плавный вход/выход),
     **Saving** — энергосбережение (гасит blur, glass и тени),
@@ -66,7 +67,7 @@ sudo pacman -S niri waybar fuzzel mako alacritty swaylock awww \
 | `python-numpy`, `python-pillow` | генератор обоев |
 | `python-gobject`, `gtk-layer-shell` | апплет контрол-центра (GTK3) |
 | `ttf-jetbrains-mono-nerd` | шрифт терминала/моно |
-| `networkmanager` (`nmcli`) | Wi-Fi в контрол-центре |
+| `networkmanager` (`nmcli`) | Wi-Fi в контрол-центре (nm-applet в трее установщик отключает) |
 | `wireplumber` (`wpctl`) | громкость |
 | `libnotify` (`notify-send`) | уведомления от `aqua` |
 | `fontconfig`, `gtk3`, `gdk-pixbuf2` | шрифты и рендер SVG-иконок |

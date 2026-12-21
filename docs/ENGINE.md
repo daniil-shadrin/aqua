@@ -533,3 +533,26 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   переключение темы кликом по пилюле (dark↔light↔dark). CPU: апплет 0.00% в покое, 0.25% при открытой
   панели; waybar 0.12%.
 
+## pass 30 — ползунок микрофона, тумблеры mute, чистка трея
+
+- **Громкость**: плитка Volume теперь содержит две группы — `Volume` (sink) и `Microphone` (source,
+  `@DEFAULT_AUDIO_SOURCE@`). В заголовке каждой: подпись, значение (`45%` или `Muted`) и тумблер
+  `.tgl` (включён = заглушено, акцентный цвет); при mute иконка меняется на перечёркнутую
+  (`vol_mute` / новый `mic_mute`), подпись — `Muted`. Клик по тумблеру — `wpctl set-mute <target> 1|0`;
+  перетаскивание/клик по ползунку — `wpctl set-volume` + авто-снятие mute. При отсутствии источника
+  строка Microphone скрывается (`mic_ok`).
+- Ползунки обобщены: `self.sliders = {"out": {...}, "mic": {...}}` (виджеты `Gtk.Fixed`
+  `fx/track/hl/knob`, `val`, `target`, `pending`, `timer`; `self._drag_key` — какой тащат); прежняя
+  сетевая логика `_slider_sync(key)`, `_slider_from_ptr(key)`, `_flush_volume(key)`, `on_mute_toggle(key)`.
+  Кэш геометрии `geom` заменён на `w/kx` (переставляем детей `Gtk.Fixed` на каждом синке — иначе после
+  первого layout кнобы/дорожки могли остаться в позиции 0) + `map-event` → `_slider_sync_idle`
+  (форс-переукладка после показа).
+- **Исправлен регресс**: иконка динамика не добавлялась в строку ползунка ещё с pass 22 (потерялась при
+  замене Gtk.Scale) — теперь иконки есть у обеих строк (20 px, spacing 14).
+- **Трей / NetworkManager**: иконка в трее была не модулем waybar, а `nm-applet`, который автозапускался
+  юнитом `app-nm\x2dapplet@autostart.service` (systemd-xdg-autostart-generator из
+  `/etc/xdg/autostart/nm-applet.desktop`) — поэтому она возвращалась после перезапуска. Отключено:
+  `~/.config/autostart/nm-applet.desktop` с `Hidden=true`, процесс остановлен, после `daemon-reload`
+  юнит исчез. `install.sh` делает то же самое (`pkill -x nm-applet` + файл), `uninstall.sh` убирает файл.
+  Wi-Fi по-прежнему управляется из панели через `nmcli`.
+
