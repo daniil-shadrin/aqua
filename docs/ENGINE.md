@@ -770,3 +770,17 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   `aqua-cc`. Уведомления всегда по центру сверху и с панелью не пересекаются.
 - Проверено: 2 уведомления — bbox по центру (x 770..1150, центр 960), верх 60; `makoctl mode` = `default`.
 
+## pass 46 — чистка мёртвых токенов тем и финальная оптимизация
+
+- Из `themes/light.conf` и `themes/dark.conf` удалены 20 неиспользуемых токенов (остались от старых
+  версий панели/бара): `surface_bar/launcher/notif/terminal`, `selection_row`, `icon_color`,
+  `battery_color/icon_color/text_size`, `dot_glyph/padding/radius/font_size`, `bar_bg_blur`, `fz_bg_blur`,
+  `bar_bg_glass`, `bar_border_glass`, `bar_highlight_glass`, `fz_bg_glass`, `fz_border_glass`.
+  Используемые апплетом (`dot_bg`, `dot_fg`, `cc_icon`, `mk_bg_glass`, `mk_border_glass`) и шаблонами
+  (`icon_size`, `success`) оставлены. Темы: 236 → 214 строк каждая.
+- Проверено: `aqua apply light`/`dark`, `niri validate`, waybar CSS без ошибок, `makoctl reload` ок,
+  `fuzzel --check-config`, панель визуально без изменений (все элементы на месте).
+- Статическая проверка `aqua`/`aqua-cc`: неиспользуемых функций, импортов и «мёртвых» self-атрибутов нет
+  (после удаления mako-режима `panel` от него не осталось следов). `~/.config/aqua/bin/__pycache__`
+  удалён; в репозитории только нужные файлы (34), рабочее дерево чистое.
+
