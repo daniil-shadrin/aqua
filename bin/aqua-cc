@@ -691,8 +691,7 @@ class Indicator:
         self._cur_bat = None
         self._cur_wifi = None
         self._cur_cpu = None
-        self._fade_src = 0         # таймер плавного появления панели (CSS opacity)
-        self._fade_prov = None
+        self._slide_src = 0        # таймер плавного появления панели (сдвиг по margin top)
         self.vol_muted = False
         self.mic_muted = False
         # views / hit-testing
@@ -975,9 +974,6 @@ class Indicator:
         self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.outer.get_style_context().add_class("panel")
         self.outer.set_size_request(300, -1)
-        # провайдер для плавного появления (opacity на .panel)
-        self._fade_prov = Gtk.CssProvider()
-        self.outer.get_style_context().add_provider(self._fade_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         # Gtk.Stack/Gtk.Revealer создают дочерние GdkWindow-подповерхности, которые перехватывают
         # указатель → обычный Box и ручное show/hide видов; ввод — на самом окне панели
         self.views_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -992,7 +988,7 @@ class Indicator:
         self.outer.pack_start(self.views_box, True, True, 0)
 
         self.panel_win.add(self.outer)
-        self.panel_win.connect("hide", lambda *_: self._panel_fade_stop())
+        self.panel_win.connect("hide", lambda *_: self._panel_slide_stop())
         self.panel_win.add_events(
             Gdk.EventMask.ENTER_NOTIFY_MASK
             | Gdk.EventMask.LEAVE_NOTIFY_MASK
@@ -2060,40 +2056,35 @@ class Indicator:
         self._after(1500)
 
     # --- hover / click (single input window) --------------------------------
-    def _panel_opacity(self, v):
-        if self._fade_prov is None:
-            return
-        try:
-            self._fade_prov.load_from_data(f".panel {{ opacity: {v:.3f}; }}".encode())
-        except Exception:
-            pass
+    def _panel_margin_top(self, v):
+        GtkLayerShell.set_margin(self.panel_win, GtkLayerShell.Edge.TOP, int(v))
 
-    def _panel_fade_stop(self):
-        if self._fade_src:
-            GLib.source_remove(self._fade_src)
-            self._fade_src = 0
-        self._panel_opacity(1.0)
+    def _panel_slide_stop(self):
+        if self._slide_src:
+            GLib.source_remove(self._slide_src)
+            self._slide_src = 0
+        self._panel_margin_top(60)          # штатный top панели
 
-    def _panel_fade_in(self):
-        """Плавное появление панели: opacity 0→1 за ~165 мс, ease-out cubic (16 мс/кадр)."""
-        if self._fade_src:
-            GLib.source_remove(self._fade_src)
-            self._fade_src = 0
-        steps = 11
-        self._panel_opacity(0.0)
+    def _panel_slide_in(self):
+        """Плавное появление панели: выезд сверху на 16 px вниз (margin top 44→60, 7 кадров × 16 мс)."""
+        if self._slide_src:
+            GLib.source_remove(self._slide_src)
+            self._slide_src = 0
+        steps, dist, base = 7, 16, 60
+        self._panel_margin_top(base - dist)
         st = {"i": 0}
 
         def step():
             st["i"] += 1
             t = st["i"] / steps
-            self._panel_opacity(1.0 - (1.0 - t) ** 3)
+            self._panel_margin_top(round(base - dist * (1.0 - t) ** 3))
             if st["i"] >= steps:
-                self._fade_src = 0
-                self._panel_opacity(1.0)
+                self._slide_src = 0
+                self._panel_margin_top(base)
                 return False
             return True
 
-        self._fade_src = GLib.timeout_add(15, step)
+        self._slide_src = GLib.timeout_add(16, step)
 
     def show_panel(self):
         log("show_panel")
@@ -2103,8 +2094,8 @@ class Indicator:
         self._night_cached = None
         self._tickn = 0
         self.refresh()
-        # плавное появление: opacity=0 до show, затем анимация
-        self._panel_fade_in()
+        # плавное появление: панель выезжает сверху вниз
+        self._panel_slide_in()
         # у видов нет собственных GdkWindow, поэтому показываем только окно панели
         self.panel_win.show()
         GLib.idle_add(self._slider_sync_idle)
