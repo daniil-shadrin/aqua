@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""aqua — macOS-style desktop theme engine (Arch + niri + waybar + fuzzel + mako).
+"""aqua — desktop theme engine (Arch + niri + waybar + fuzzel + mako).
 
 Usage:
   aqua apply <theme>          применить тему (light / dark)
@@ -101,9 +101,6 @@ NIRI_START = "    // >>> aqua (managed by ~/.config/aqua/bin/aqua)"
 NIRI_END = "    // <<< aqua"
 EFFECT_START = "// >>> aqua effects (managed by ~/.config/aqua/bin/aqua)"
 EFFECT_END = "// <<< aqua effects"
-OLD_START = "    // >>> nocturne colors"
-OLD_END = "    // <<< nocturne colors"
-
 PLACEHOLDER = re.compile(r"\{\{([a-z0-9_]+)\}\}")
 
 
@@ -221,7 +218,7 @@ def tokens(theme):
             if theme.get(k + "_blur"):
                 d[k] = theme[k + "_blur"]
     if glass_on:
-        # Liquid Glass: сильно прозрачные «стеклянные» фоны + светлая кромка-блик
+        # Glass: сильно прозрачные «стеклянные» фоны + светлая кромка-блик
         for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border", "bar_highlight"):
             if theme.get(k + "_glass"):
                 d[k] = theme[k + "_glass"]
@@ -374,13 +371,7 @@ def render_niri(vars_):
 
     src = NIRI_CONFIG.read_text()
     if NIRI_START not in src:
-        # разовая миграция со старых маркеров
-        if OLD_START in src and OLD_END in src:
-            head, rest = src.split(OLD_START, 1)
-            _, tail = rest.split(OLD_END, 1)
-            src = head + NIRI_START + "\n" + NIRI_END + tail
-        else:
-            die(f"в {NIRI_CONFIG} нет маркеров aqua")
+        die(f"в {NIRI_CONFIG} нет маркеров aqua — запустите scripts/patch-niri-config.py (или install.sh)")
 
     head, rest = src.split(NIRI_START, 1)
     _, tail = rest.rsplit(NIRI_END, 1)
@@ -476,7 +467,7 @@ def gen_wallpaper(theme, force=False):
         base = base * (1 - g[..., None]) + np.array(col, dtype=float) * g[..., None]
 
     if theme.get("wall_style") == "ribbons":
-        # «ленты» в духе обоев macOS: синусоидальные цветные полосы поверх базового градиента
+        # «ленты»: синусоидальные цветные полосы поверх базового градиента
         for spec in filter(None, (theme.get("wall_ribbons") or "").split(";")):
             parts = spec.split(",")
             y0, amp, freq, phase, thick, strength = (float(v) for v in parts[:6])
@@ -703,7 +694,7 @@ def main(argv):
         name = args[0] if args else (read_state().get("theme") or "light")
         print(gen_wallpaper(load_theme(name), force=True))
     elif cmd in ("blur", "glass", "shadows", "power", "transparency"):
-        labels = {"blur": "Blur", "glass": "Liquid glass", "shadows": "Shadows", "power": "Power saving",
+        labels = {"blur": "Blur", "glass": "Glass", "shadows": "Shadows", "power": "Power saving",
                   "transparency": "Transparency"}
         st = read_settings()
         default = SETTINGS_DEFAULTS[cmd]

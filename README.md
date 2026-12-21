@@ -1,7 +1,7 @@
-# aqua — macOS-подобная тема для niri (Arch Linux)
+# aqua — тема для niri (Arch Linux)
 
 Светлая и тёмная темы для рабочего стола **niri** (waybar, fuzzel, mako, alacritty, GTK, swaylock):
-стеклянный бар, контрол-центр по наведению на пилюлю, размытие и «жидкое стекло», обои-ленты,
+стеклянный бар, контрол-центр по наведению на пилюлю, размытие и стеклянные фоны, обои-ленты,
 единая типографика (Inter).
 
 Всё генерируется из токенов темы (`themes/<name>.conf` → `templates/*`) движком `aqua`:
@@ -10,13 +10,11 @@
 
 ## Скриншоты
 
-![desktop](docs/screenshots/desktop-dark.jpg)
+Чистый рабочий стол (по умолчанию — синий акцент):
 
-| | |
+| Тёмная тема | Светлая тема |
 |---|---|
-| ![control center dark](docs/screenshots/control-center-dark.jpg) | ![control center light](docs/screenshots/control-center-light.jpg) |
-| ![settings](docs/screenshots/control-center-settings-dark.jpg) | ![wifi](docs/screenshots/control-center-wifi-dark.jpg) |
-| ![bt](docs/screenshots/control-center-bt-dark.jpg) | ![spotlight](docs/screenshots/spotlight-dark.jpg) |
+| ![desktop dark](docs/screenshots/desktop-dark.jpg) | ![desktop light](docs/screenshots/desktop-light.jpg) |
 
 ## Что внутри
 
@@ -35,8 +33,8 @@
     **Accent** (свотч + поле `#RRGGBB`, Enter — применить; см. «Настройки»); панель и уведомления
     выровнены по сетке окон niri.
 - **Размытие niri** (`background-effect`): waybar, fuzzel, mako, контрол-центр и Alacritty;
-  **Liquid Glass**: более прозрачные «стеклянные» фоны и светлая кромка-блик.
-- **fuzzel** в стиле Spotlight, **mako** (баннеры под баром), **alacritty**, **swaylock**, **GTK3/4**.
+  **Glass** (`glass=on`): более прозрачные «стеклянные» фоны и светлая кромка-блик.
+- **fuzzel** (центрированный лаунчер), **mako** (баннеры под баром), **alacritty**, **swaylock**, **GTK3/4**.
 - **Шрифты**: Inter — везде в UI (fontconfig-алиасы + gsettings + gtk settings.ini),
   JetBrainsMono Nerd Font — терминал и моно.
 - **Обои**: генератор в движке (numpy + Pillow) — градиент, цветные ленты, мягкие засветки, зерно.
@@ -122,7 +120,7 @@ aqua list                 # список тем
 aqua current              # текущая тема
 aqua reload               # перерисовать конфиги/обои и перезапустить приложения
 aqua blur on|off|toggle|status
-aqua glass on|off|toggle|status         # Liquid Glass: прозрачные фоны + блик на кромке
+aqua glass on|off|toggle|status         # Glass: прозрачные фоны + блик на кромке
 aqua shadows on|off|toggle|status       # тени окон/слоёв/бара
 aqua transparency on|off|toggle|status  # прозрачность: off — непрозрачные фоны и терминал
 aqua power on|off|toggle|status         # энергосбережение: гасит blur + glass + shadows
@@ -135,7 +133,7 @@ aqua gen-wallpaper light     # перегенерировать обои тем�
 - **Контрол-центр**: наведение на пилюлю (солнце/луна) в правом конце бара; клик — смена темы.
   Лог событий апплета: `~/.cache/aqua-cc.log`.
 - **Настройки** (в `~/.config/aqua/settings.conf` и в списке Settings панели):
-  `blur=on|off` (размытие niri + blur-эффекты), `glass=on|off` (Liquid Glass),
+  `blur=on|off` (размытие niri + blur-эффекты), `glass=on|off` (стеклянные фоны),
   `shadows=on|off` (тени), `transparency=on|off` (непрозрачные фоны и терминал; blur при этом
   отключается), `power=on|off` (энергосбережение), `accent=#RRGGBB` (акцентный цвет: рамка окна,
   активный воркспейс, fuzzel, mako, GTK, swaylock, панель; пусто — акцент темы),
@@ -155,14 +153,14 @@ bin/toggle-theme            обёртка для клика по пилюле
 themes/light.conf|dark.conf все токены темы (цвета, геометрия, шрифты, обои)
 templates/                  waybar.jsonc/css, fuzzel.ini, mako.conf, alacritty.toml.tmpl,
                             gtk.css, swaylock.conf, niri-layout.kdl
-settings.conf               настройки по умолчанию (blur/glass/shadows/transparency/power, blur_*)
+settings.conf               настройки по умолчанию (blur/glass/shadows/transparency/power, accent, blur_*)
 extras/fonts.conf           fontconfig: Inter везде, JetBrainsMono для моно
 fonts/                      Inter (OFL) — кладётся в ~/.local/share/fonts
 examples/                   niri-starter.kdl, alacritty.toml (для чистой установки)
 scripts/patch-niri-config.py идемпотентная правка niri config.kdl
 tools/                      ptr — виртуальный указатель для тестов (сборка: tools/build.sh)
 docs/ENGINE.md              документация движка и токенов (по-русски)
-docs/screenshots/           скриншоты для README
+docs/screenshots/           чистый рабочий стол (desktop-dark.jpg, desktop-light.jpg)
 install.sh / uninstall.sh   установка/обновление и удаление
 ```
 
@@ -183,9 +181,7 @@ install.sh / uninstall.sh   установка/обновление и удал�
   `tools/build.sh && tools/ptr abs 1884 27 sleep 500 down sleep 80 up` (см. `tools/ptr.c`).
 - Скриншоты: `niri msg action screenshot-screen` → `~/Pictures/Screenshots/`.
 
-## Благодарности и лицензия
+## Лицензия
 
-- Идеи материалов и типографики вдохновлены [Apple HIG: Materials / Liquid Glass](https://developer.apple.com/design/human-interface-guidelines/materials)
-  и [apple.com/os/macos](https://www.apple.com/os/macos/).
 - Код — MIT (см. `LICENSE`). Шрифт **Inter** — SIL Open Font License 1.1 (`fonts/LICENSE-Inter.txt`);
   **JetBrainsMono Nerd Font** ставится из пакета дистрибутива (OFL).

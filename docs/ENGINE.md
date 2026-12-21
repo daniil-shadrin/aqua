@@ -1,8 +1,6 @@
 # aqua
 
-Новый интерфейс в стиле macOS для Arch Linux + niri (1920×1200 @1x).
-генерация `gen_Rz8QIRtipecFuL722giKNnpO`). Старый nocturne не используется:
-движок, темы, шаблоны и обои — свои, с нуля.
+Тема для рабочего стола Arch Linux + niri (1920×1200 @1x): движок, темы, шаблоны и обои — свои, с нуля.
 
 ## Как устроено
 
@@ -56,7 +54,7 @@ aqua gen-wallpaper [theme]   # перегенерировать обои
   формат из дизайна `{:%a, %d %b %H:%M}` → «Mon, 21 Dec 01:49».
 - Кнопка `custom/theme` вызывает `~/.local/bin/toggle-theme` → `aqua toggle`;
   пока нет второй темы — просто уведомление «Нет второй темы».
-## Тема dark — зеркало light (без Juice)
+## Тема dark — зеркало light
 
 `themes/dark.conf` — та же геометрия (бар 34/r16, gaps 16, radius 16, fuzzel 44
 колонки, mako 368), палитра развёрнута в тёмную: `ink #ECEDEF`, `paper #17181B`,
@@ -89,8 +87,7 @@ Niri: рамка `#3F7CC4`/`#3A3C42`, тень softness 44 / `#00000080`. Обо
   в `<span font_size="15000">`, чтобы значок был 15 px, а «67%» — 12 px.
 - Кнопка темы: глиф `U+F185` в JetBrainsMono NF выглядел как шестерёнка с кривой
   заливкой («значок настроек») — заменён на `U+F05A8` (аккуратное солнце).
-- Juice удалён (CLI, ключ, скилл) — тёмная тема сделана вручную по светлому
-  дизайну.
+- Тёмная тема сделана вручную по светлой (токены и геометрия зеркалированы).
 
 ## Проверка
 
@@ -165,13 +162,7 @@ blur_saturation=1.5
   (bar 94/93 %, fuzzel 96 %, mako 95 %).
 - `blur_passes` ↑ = мягче, но дороже; `blur_offset` ↑ = глаже без доп. затрат (следить за артефактами).
 
-## macOS-стиль / Liquid Glass (pass 8, 21.12)
-
-Ориентиры из документации Apple:
-<https://developer.apple.com/design/human-interface-guidelines/materials> (Liquid Glass: «regular» блюрит и
-подстраивает яркость фона ради читаемости, стекло — только для плавающих контролов, не для контента),
-<https://www.apple.com/os/macos/> (обновлённый Liquid Glass: «uniform refraction and improved contrast»,
-«updated window shapes and menu bar icons»), newsroom Apple о Liquid Glass (06.2025), HIG Notifications.
+## Стекло, скругления и тени (pass 8, 21.12)
 
 Что внедрено (всё через токены тем — любую часть можно откатить значением в `themes/<name>.conf`):
 
@@ -186,8 +177,8 @@ blur_saturation=1.5
   light active `#9cbce4` / inactive `#cdd0d6`, dark active `#466a9b` / inactive `#3a3c42`.
 - **Тени слоёв** в `effects_block()` (всегда, даже при `blur=off`): `layer-rule shadow { on; softness; spread;
   offset; color shadow_cool }` + `geometry-corner-radius` для `^launcher$` (= `fz_radius`), `^notifications$`
-  (= `mk_radius`) и `^aqua-cc$` (26) — как у Spotlight/баннеров/Control Center в macOS.
-- **fuzzel → Spotlight**: `fz_width=46`, `fz_lines=7`, `fz_radius=22`, `fz_sel_radius=12`,
+  (= `mk_radius`) и `^aqua-cc$` (26) — как у уведомлений, лаунчера и панели контрол-центра.
+- **fuzzel (лаунчер)**: `fz_width=46`, `fz_lines=7`, `fz_radius=22`, `fz_sel_radius=12`,
   `fz_hpad=18`, `fz_vpad=12`, `fz_ipad=10`; фон светлее/стекляннее (`fz_bg_blur` light `#f6f6f8c8`,
   dark `#26272bd4`), рамка — тонкая (alpha ~0.4), выделение нейтральное (`#e3e4e8` / `#3a3d45`).
   В fuzzel 1.15 **нет** опции `icon-size` (есть только `icons-enabled`, `icon-theme`) — `--check-config` её
@@ -203,7 +194,7 @@ blur_saturation=1.5
   (радиус 26, softness 40, spread 8, y 14).
 - **waybar**: рамка бара чуть мягче (`bar_border` light `#b9bcc570`, dark `#ffffff1c`).
 
-Скриншоты для README лежат в `docs/screenshots/`.
+В README — скриншоты чистого рабочего стола (`docs/screenshots/desktop-dark.jpg`, `desktop-light.jpg`).
 
 ## Отзывчивость ползунка громкости (pass 9)
 
@@ -239,7 +230,7 @@ blur_saturation=1.5
 **Шрифты (всё Inter, кроме терминала):**
 - `~/.config/fontconfig/fonts.conf`: в Inter переопределены `sans-serif`, `system-ui`, `ui-sans-serif`,
   `Adwaita Sans`, `Cantarell`, `DejaVu Sans`, `Noto Sans`, `Ubuntu`, `Arial`, `Liberation Sans`, `Helvetica`,
-  `Helvetica Neue`, `Nimbus Sans`, `Segoe UI`, `Roboto`, `Tahoma`, `Verdana`, `SF Pro*`, а также serif-группа
+  `Helvetica Neue`, `Nimbus Sans`, `Segoe UI`, `Roboto`, `Tahoma`, `Verdana`, а также serif-группа
   (`serif`, `Times New Roman`, `Times`, `Georgia`, `Noto Serif`, `Liberation Serif`); моно-семейства
   (`monospace`, `DejaVu Sans Mono`, `Liberation Mono`, `Consolas`, `Courier New`, `Noto Sans Mono`, `Fira Code`,
   `Source Code Pro`) → JetBrainsMono Nerd Font; Noto Color Emoji остаётся в fallback-цепочке;
@@ -256,10 +247,10 @@ blur_saturation=1.5
 - `niri-layout.kdl`: `background-color "{{niri_bg}}"`; `effects_block()`: `overview { backdrop-color "<niri_bg>" }`;
 - проверено: середина прокрутки и фон обзора = цвет токена (в dark `(10,13,26)`), в обеих темах смотрится в тон.
 
-## Liquid Glass (pass 13)
+## Glass (pass 13)
 
-`settings.conf`: добавлен ключ **`glass=on|off`** (по умолчанию `on`); CLI:
-`aqua glass on|off|toggle|status` (как `aqua blur`, дёргает `aqua apply` + уведомление).
+`settings.conf`: ключ **`glass=on|off`** (по умолчанию `on`) — более прозрачные «стеклянные» фоны
+и светлая кромка-блик; CLI: `aqua glass on|off|toggle|status` (как `aqua blur`, дёргает `aqua apply` + уведомление).
 `glass` можно менять независимо от `blur`, но эффект рассчитан на работу с размытием.
 
 Что делает `glass=on` — в `tokens()` ПОВЕРХ `*_blur` подставляются токены темы `*_glass`:
