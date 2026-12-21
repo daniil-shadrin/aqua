@@ -202,7 +202,8 @@ def tokens(theme):
 
         for k in ("accent_soft", "ws_active_bg", "border_active", "fz_prompt_color",
                   "fz_selection_match", "mk_progress", "gtk_accent_bg", "gtk_accent",
-                  "sw_ring_clear", "sw_key_hl", "niri_border_active", "niri_tab_active"):
+                  "sw_ring_clear", "sw_key_hl", "niri_border_active", "niri_tab_active",
+                  "term_cursor", "term_selection"):
             if k in d:
                 v = follow(d[k])
                 if v:
