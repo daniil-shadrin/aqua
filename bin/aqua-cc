@@ -679,6 +679,9 @@ class Indicator:
         self.state_sig = self._sig()
         self.icons = {}
         self._reading = False
+        self._work_evt = threading.Event()   # один постоянный фоновый поток сбора данных
+        self._hitgen = 0                     # поколение раскладки для кэша hit-прямоугольников
+        self._wifi_cached = None             # (radio, nets) в wifi-виде — nmcli раз в 4 тика
         self._vol_cat = None
         self._mic_cat = None
         self._ptr = (0.0, 0.0)     # последние координаты указателя в окне панели
@@ -714,6 +717,7 @@ class Indicator:
         self._last_ptr_ts = 0.0
         self._overlap_src = 0
         self._tickn = 0
+        self._last_refresh = 0.0
         self._bt_cached = None
         self._net_cached = None
         self._vol_cached = None
@@ -721,12 +725,12 @@ class Indicator:
 
         self.build_pill()
         self.build_panel()
+        threading.Thread(target=self._worker_loop, daemon=True).start()
         self.apply_theme()
 
         self.pill_win.show_all()
         self.panel_win.hide()
         GLib.timeout_add(1500, self.watch)
-        GLib.timeout_add(2500, self.tick)
         if os.environ.get("AQUA_CC_SHOW"):
             self.show_panel()
             if os.environ.get("AQUA_CC_SHOW_VALUE"):
@@ -804,18 +808,17 @@ class Indicator:
             )
         self.refresh()
 
-    def tick(self):
-        if self.panel_win.get_visible():
-            self.refresh()
-        return True
-
     def watch(self):
+        """Единый таймер (1.5 с): следит за state/settings и обновляет данные, пока панель открыта."""
         sig = self._sig()
         if sig != self.state_sig:
             self.state_sig = sig
             self.settings = read_settings()
             self.theme = read_theme(self.settings)
             self.apply_theme()
+        if (self.panel_win.get_visible() and not self._reading
+                and time.monotonic() - self._last_refresh >= 2.3):
+            self.refresh()
         return True
 
     # --- hit-testing (одно окно ввода на всю панель) -------------------------
@@ -828,33 +831,51 @@ class Indicator:
 
     def clear_hits(self, group):
         self.hits[group] = []
+        self._hitgen += 1
 
-    def hit_at(self, x, y):
-        order = ["dyn", "wifi", "bt", "main"]
-        for group in order:
-            for d in reversed(self.hits.get(group, [])):
-                w = d["w"]
-                if not w.get_mapped() or not w.get_visible():
-                    continue
-                tx, ty = w.translate_coordinates(self.outer, 0, 0)
-                a = w.get_allocation()
-                y0, y1 = ty, ty + a.height
-                cl = d.get("clip")
-                if cl is None:
-                    try:
-                        if w is self.settings_content or w.is_ancestor(self.settings_content):
-                            cl = self.settings_clip     # строки настроек видны только в пределах клипа
-                    except Exception:
-                        cl = None
-                if cl is not None:
-                    if not cl.get_mapped() or not cl.get_visible():
-                        continue
+    def _hits_invalid(self, *_):
+        self._hitgen += 1
+
+    def _hit_rect(self, d, gen):
+        """Прямоугольник хита в координатах outer (кэш на поколение раскладки)."""
+        w = d["w"]
+        rect = None
+        if w.get_mapped() and w.get_visible():
+            tx, ty = w.translate_coordinates(self.outer, 0, 0)
+            a = w.get_allocation()
+            y0, y1 = ty, ty + a.height
+            cl = d.get("clip")
+            if cl is None:
+                try:
+                    if w is self.settings_content or w.is_ancestor(self.settings_content):
+                        cl = self.settings_clip     # строки настроек видны только в пределах клипа
+                except Exception:
+                    cl = None
+            ok = True
+            if cl is not None:
+                if not cl.get_mapped() or not cl.get_visible():
+                    ok = False
+                else:
                     cy = cl.translate_coordinates(self.outer, 0, 0)[1]
                     y0 = max(y0, cy)
                     y1 = min(y1, cy + cl.get_allocated_height())
                     if y1 <= y0:
-                        continue
-                if tx <= x < tx + a.width and y0 <= y < y1:
+                        ok = False
+            if ok and a.width > 0:
+                rect = (tx, tx + a.width, y0, y1)
+        d["_g"] = gen
+        d["_r"] = rect
+        return rect
+
+    def hit_at(self, x, y):
+        gen = self._hitgen
+        for group in ("dyn", "wifi", "bt", "main"):
+            for d in reversed(self.hits.get(group, [])):
+                if d.get("_g") == gen:
+                    rect = d["_r"]
+                else:
+                    rect = self._hit_rect(d, gen)
+                if rect is not None and rect[0] <= x < rect[1] and rect[2] <= y < rect[3]:
                     return d
         return None
 
@@ -991,6 +1012,7 @@ class Indicator:
 
         self.panel_win.add(self.outer)
         self.panel_win.connect("hide", lambda *_: self._panel_slide_stop())
+        self.panel_win.connect("size-allocate", self._hits_invalid)
         self.panel_win.add_events(
             Gdk.EventMask.ENTER_NOTIFY_MASK
             | Gdk.EventMask.LEAVE_NOTIFY_MASK
@@ -1339,7 +1361,9 @@ class Indicator:
         self._cur_nets = None
         self._cur_bt = None
         self._net_cached = None
+        self._wifi_cached = None
         self._vol_cached = None
+        self._hits_invalid()
         self.refresh()
 
     def on_wifi_row_click(self, button):
@@ -1390,6 +1414,7 @@ class Indicator:
 
     def _after(self, ms):
         self._net_cached = None
+        self._wifi_cached = None
         self._vol_cached = None
         self._night_cached = None
         self._tickn = 0
@@ -1581,12 +1606,23 @@ class Indicator:
         self._settings_src = GLib.timeout_add(16, tick)
 
     # --- data --------------------------------------------------------------
+    def _worker_loop(self):
+        """Постоянный фоновый поток: ждёт сигнал refresh и собирает данные (без создания потоков на тик)."""
+        while True:
+            self._work_evt.wait()
+            self._work_evt.clear()
+            try:
+                self._gather()
+            except Exception:
+                self._reading = False
+
     def refresh(self, *_):
         """Сбор данных (nmcli/bluetoothctl/wpctl/sysfs) — в фоне, чтобы не блокировать GTK-цикл."""
         if self._reading:
             return False
         self._reading = True
-        threading.Thread(target=self._gather, daemon=True).start()
+        self._last_refresh = time.monotonic()
+        self._work_evt.set()
         return False
 
     def _gather(self):
@@ -1622,8 +1658,10 @@ class Indicator:
             d["bt_on"] = bool(self._bt_cached)
             d["st"] = read_settings()
             if view == "wifi":
-                d["radio"] = nm_radio()
-                d["nets"] = nm_wifi_list() if d["radio"] else []
+                if self._wifi_cached is None or tn % 4 == 0:
+                    radio = nm_radio()
+                    self._wifi_cached = (radio, nm_wifi_list() if radio else [])
+                d["radio"], d["nets"] = self._wifi_cached
                 # сеть берём из того же списка (без второго nmcli dev wifi)
                 if d["radio"]:
                     cur = next((n for n in d["nets"] if n[0]), None)
@@ -1636,7 +1674,7 @@ class Indicator:
             elif self.view == "bt":
                 if d["bt_on"]:
                     # скан — отдельным потоком (не блокируем сбор данных), устройства читаем из кэша
-                    if time.time() - self._last_scan > 5 and not self._scanning:
+                    if time.time() - self._last_scan > 15 and not self._scanning:
                         self._scanning = True
                         self._last_scan = time.time()
 
@@ -2124,6 +2162,7 @@ class Indicator:
         self._panel_slide_out(self._finish_hide)
 
     def _finish_hide(self):
+        self._hits_invalid()
         self.panel_win.hide()
         self._clear_hover()
         if self.view != "main":
@@ -2135,9 +2174,11 @@ class Indicator:
         log("show_panel")
         # при открытии — свежие данные (nmcli/wpctl), дальше в главном виде опрос реже (экономия CPU)
         self._net_cached = None
+        self._wifi_cached = None
         self._vol_cached = None
         self._night_cached = None
         self._tickn = 0
+        self._hits_invalid()
         self.refresh()
         # плавное появление: панель выезжает сверху вниз
         self._panel_slide_in()
