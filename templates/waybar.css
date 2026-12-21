@@ -20,12 +20,26 @@ window#waybar {
     padding: {{bar_padding}};
 }
 
-/* окно тултипа — прозрачное: скруглённые углы рисует сам tooltip, без чёрных острых углов */
-window {
+/* Тултип в GTK3 — это GtkTooltipWindow (CSD-окно, CSS-узел tooltip): само окно и его
+   decoration делаем полностью прозрачными, а фон/рамку/скругление рисует внутренний box —
+   так не остаётся чёрных острых углов вокруг скруглённого тултипа */
+window, decoration {
     background-color: transparent;
 }
 
+decoration {
+    box-shadow: none;
+}
+
 tooltip {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    box-shadow: none;
+}
+
+tooltip box {
     background: {{surface_raised}};
     border: 1px solid {{border_inactive}};
     border-radius: 10px;
