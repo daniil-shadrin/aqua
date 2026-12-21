@@ -516,3 +516,29 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   выключенной, включать её нужно вручную. Проверено: blur on → transparency off (blur=off) →
   transparency on (blur=off, `blur {{ off }}` в niri; возврат blur on — снова blur-блок).
 
+## pass 29 — ревизия состояний, оптимизация, полная проверка
+
+- **Движок (`aqua`) — единая точка изменения настроек**: добавлены `notify(msg)` и
+  `save_settings(changes, notify_text=None, niri_only=False)` (чтение → изменение → запись →
+  apply/только niri → баннер). На них переведены флаги blur/glass/shadows/power/transparency
+  (с правилом «transparency сбрасывает blur»), `aqua accent`, `aqua setting` (числовые параметры —
+  `niri_only`; `accent` через `setting` теперь отклоняется с подсказкой `aqua accent`).
+- **Апплет (`aqua-cc`)**:
+  - `apply_theme()` кэширует результат `build_css()` (CssProvider перезагружается только при реальном
+    изменении CSS — переключение blur/shadows больше не перечитывает и не перекрашивает всё дерево) и
+    ключ набора иконок `(theme, ink, ink_secondary, accent)` (SVG-пиксбуфы не перерисовываются зря).
+  - `_slider_sync()` кэширует геометрию `(W, H, kx)` — на каждом 2.5-секундном тике не дёргает
+    relayout `Gtk.Fixed`; дубль вызова в `_apply_data` убран.
+  - Все вызовы движка из апплета идут через `_engine(*args, after=...)` (лог, async, `_after`);
+    `read_theme(settings=None)` не парсит `settings.conf` дважды; `watch()` читает настройки один раз.
+  - `on_transparency_toggle` сразу синкает тумблер Blur в off (движок сбрасывает `blur=off`) — нет
+    мигания «on» до обновления данных.
+  - Удалено неиспользуемое состояние (`self.updating`).
+- **Проверено** (матрица): темы light/dark; blur off/on; shadows off/on (4↔7 layer-rule); power
+  on/off (0↔7); transparency off/on + сброс blur; glass; accent set/auto (waybar/alacritty/fuzzel/mako/
+  gtk/swaylock/niri); `setting blur_passes`; отказы валидации (`setting accent`, неизвестный ключ);
+  `waybar` CSS без ошибок; `niri validate`; UI-потоки панели (Blur вкл/выкл, Transparency off→on с
+  выездом Blur-строки и blur=off, обратно); ползунок (клик 1750 → 0.48, драг до 1830 → 0.84);
+  переключение темы кликом по пилюле (dark↔light↔dark). CPU: апплет 0.00% в покое, 0.25% при открытой
+  панели; waybar 0.12%.
+
