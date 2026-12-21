@@ -104,6 +104,43 @@ EFFECT_END = "// <<< aqua effects"
 PLACEHOLDER = re.compile(r"\{\{([a-z0-9_]+)\}\}")
 
 
+def proc_pids(comm):
+    """PID'ы процессов с данным comm — скан /proc без fork."""
+    out = []
+    key = comm.encode()
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/comm", "rb") as f:
+                    if f.read().strip() == key:
+                        out.append(int(name))
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
+def proc_has_cmd(substr):
+    """Есть ли процесс, в cmdline которого встречается substr (скан /proc без fork)."""
+    key = str(substr).encode()
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/cmdline", "rb") as f:
+                    if key in f.read():
+                        return True
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return False
+
+
 def die(msg, code=1):
     print(f"aqua: {msg}", file=sys.stderr)
     sys.exit(code)
@@ -256,7 +293,16 @@ def write_atomic(path, text):
 
 
 # ---------------------------------------------------------------- settings ---
+_SETTINGS_CACHE = {"mtime": None, "data": None}
+
+
 def read_settings():
+    try:
+        mt = SETTINGS.stat().st_mtime_ns
+    except OSError:
+        mt = None
+    if _SETTINGS_CACHE["mtime"] == mt and _SETTINGS_CACHE["data"] is not None:
+        return dict(_SETTINGS_CACHE["data"])
     data = dict(SETTINGS_DEFAULTS)
     if SETTINGS.exists():
         for line in SETTINGS.read_text().splitlines():
@@ -265,6 +311,8 @@ def read_settings():
                 continue
             k, v = line.split("=", 1)
             data[k.strip()] = v.strip().strip('"')
+    _SETTINGS_CACHE["mtime"] = mt
+    _SETTINGS_CACHE["data"] = dict(data)
     return data
 
 
@@ -273,6 +321,12 @@ def write_settings(data):
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
     write_atomic(SETTINGS, "\n".join(lines) + "\n")
+    try:
+        _SETTINGS_CACHE["mtime"] = SETTINGS.stat().st_mtime_ns
+        _SETTINGS_CACHE["data"] = dict(data)
+    except OSError:
+        _SETTINGS_CACHE["mtime"] = None
+        _SETTINGS_CACHE["data"] = None
 
 
 # ------------------------------------------------------------------- state ---
@@ -518,33 +572,33 @@ def set_wallpaper(path):
     path = Path(path)
     daemon = wallpaper_daemon()
     if daemon:
-        if subprocess.run(["pgrep", "-x", f"{daemon}-daemon"], capture_output=True).returncode != 0:
+        if not proc_pids(f"{daemon}-daemon"):
             subprocess.Popen([f"{daemon}-daemon"], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(40):
-                if subprocess.run(["pgrep", "-x", f"{daemon}-daemon"], capture_output=True).returncode == 0:
+                if proc_pids(f"{daemon}-daemon"):
                     break
                 time.sleep(0.05)
         r = subprocess.run([daemon, "img", str(path), "--transition-type", "fade",
                             "--transition-duration", "0.5", "--transition-fps", "30"],
                            capture_output=True)
         if r.returncode == 0:
-            for pid in subprocess.run(["pgrep", "-x", "swaybg"], capture_output=True, text=True).stdout.split():
+            for pid in proc_pids("swaybg"):
                 try:
-                    os.kill(int(pid), 15)
-                except (OSError, ValueError):
+                    os.kill(pid, 15)
+                except OSError:
                     pass
             write_state(wallpaper=str(path))
             return
-    old = subprocess.run(["pgrep", "-x", "swaybg"], capture_output=True, text=True).stdout.split()
+    old = proc_pids("swaybg")
     subprocess.run(["niri", "msg", "action", "spawn", "--", "swaybg", "-i", str(path), "-m", "fill"],
                    capture_output=True)
     if old:
         time.sleep(0.25)
         for pid in old:
             try:
-                os.kill(int(pid), 15)
-            except (OSError, ValueError):
+                os.kill(pid, 15)
+            except OSError:
                 pass
     write_state(wallpaper=str(path))
 
@@ -566,15 +620,18 @@ def ensure_cc():
     exe = CFG / "bin/aqua-cc"
     if not exe.exists():
         return
-    r = subprocess.run(["pgrep", "-f", str(exe)], capture_output=True)
-    if r.returncode != 0:
+    if not proc_has_cmd(exe):
         subprocess.Popen([str(exe)], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def notify(msg, ms=1800):
+def send_notify(msg, ms=1800, title=None):
     """Короткий баннер от aqua (не блокирует)."""
-    subprocess.run(["notify-send", "-a", "aqua", "-t", str(ms), msg], capture_output=True)
+    args = ["notify-send", "-a", "aqua", "-t", str(ms)]
+    if title:
+        args.append(title)
+    args.append(msg)
+    subprocess.run(args, capture_output=True)
 
 
 def save_settings(changes, notify_text=None, niri_only=False):
@@ -589,7 +646,7 @@ def save_settings(changes, notify_text=None, niri_only=False):
     else:
         apply(cur, notify=False)
     if notify_text:
-        notify(notify_text)
+        send_notify(notify_text)
     return st
 
 
@@ -598,8 +655,7 @@ def reload_apps(notify=True):
         subprocess.run(["niri", "msg", "action", "spawn", "--", "waybar"], capture_output=True)
     subprocess.run(["makoctl", "reload"], capture_output=True)
     if notify:
-        subprocess.run(["notify-send", "-a", "aqua", "-t", "2500", "aqua", "Theme reloaded"],
-                       capture_output=True)
+        send_notify("Theme reloaded", 2500, "aqua")
 
 
 # ------------------------------------------------------------------- apply ---
@@ -653,7 +709,7 @@ def toggle():
     names = theme_names()
     target = "dark" if cur == "light" and "dark" in names else ("light" if "light" in names else names[0])
     if target == cur:
-        notify = subprocess.run(["notify-send", "-a", "aqua", "aqua", "Нет второй темы"], capture_output=True)
+        send_notify("Нет второй темы", title="aqua")
         print(f"aqua: тема {cur} — второй темы пока нет", file=sys.stderr)
         return
     th = apply(target)
@@ -734,16 +790,16 @@ def main(argv):
         if not cfg.exists():
             cfg.parent.mkdir(parents=True, exist_ok=True)
             cfg.write_text(DEFAULT_SUNSETR_TOML)
-        running = subprocess.run(["pgrep", "-x", "sunsetr"], capture_output=True).returncode == 0
+        running = bool(proc_pids("sunsetr"))
         if arg == "toggle":
             arg = "off" if running else "on"
         if arg == "on" and not running:
             subprocess.Popen([b, "-b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", "Night mode on"], capture_output=True)
+            send_notify("Night mode on")
             print("night: on")
         elif arg == "off" and running:
             subprocess.run([b, "stop"], capture_output=True)
-            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", "Night mode off"], capture_output=True)
+            send_notify("Night mode off")
             print("night: off")
         elif arg in ("on", "off"):
             print(f"night: {arg}")

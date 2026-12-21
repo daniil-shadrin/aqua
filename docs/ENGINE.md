@@ -52,8 +52,8 @@ aqua gen-wallpaper [theme]   # перегенерировать обои
   `[window]`), padding и шрифты — в основном `alacritty.toml`.
 - Числа часов — системная локаль `en_US` (как просил пользователь, без ru_RU);
   формат из дизайна `{:%a, %d %b %H:%M}` → «Mon, 21 Dec 01:49».
-- Кнопка `custom/theme` вызывает `~/.local/bin/toggle-theme` → `aqua toggle`;
-  пока нет второй темы — просто уведомление «Нет второй темы».
+- Модуль `custom/theme` — спейсер под пилюлю (её рисует aqua-cc поверх waybar); клик по пилюле
+  вызывает `~/.local/bin/toggle-theme` → `aqua toggle`; пока нет второй темы — уведомление.
 ## Тема dark — зеркало light
 
 `themes/dark.conf` — та же геометрия (бар 34/r16, gaps 16, radius 16, fuzzel 44
@@ -68,7 +68,7 @@ aqua gen-wallpaper [theme]   # перегенерировать обои
 `card #2B2C31`, `popover #2E3035`, `borders #3A3C42`, `selected #1D3A5C`.
 Niri: рамка `#3F7CC4`/`#3A3C42`, тень softness 44 / `#00000080`. Обои: вертикальный
 градиент `#2d3038→#121316`, белая засветка сверху 16 %, синяя снизу справа 26 %.
-Переключение: кнопка-солнце в баре → `~/.local/bin/toggle-theme` → `aqua toggle`
+Переключение: клик по пилюле (aqua-cc) → `~/.local/bin/toggle-theme` → `aqua toggle`
 или `aqua apply light|dark`.
 
 ## Сверка с макетом light.html (проход 2)
@@ -586,4 +586,29 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   вместо `.sub`/`.value` (11/13.5 px) — шрифт в этих местах меньше.
 - Тумблеры во всей панели (Settings + громкость/микрофон): `.tgl` 40×22 → 32×18, `.tgl-knob`
   18×18 → 14×14 (margin 2) — компактнее и аккуратнее.
+
+## pass 34 — оптимизация рантайма и чистка
+
+- **aqua-cc**:
+  - `_after()` — один общий отложенный refresh-таймер (предыдущий отменяется) вместо накопления
+    параллельных таймеров после серии кликов;
+  - `_apply_data()` больше не парсит `ink` каждый тик — только при изменении батареи;
+  - `icons_key` без `accent`: смена акцента больше не перерисовывает SVG-иконки (акцент влияет только
+    на CSS, пилюля/иконки от него не зависят);
+  - `_slider_sync()` кэширует полную укладку `(W, H, kx)` и пропускает `Gtk.Fixed.move()` для mapped
+    виджета, если геометрия не изменилась (сброс кэша на map/показ и `apply_theme`);
+  - в `_flush_volume()` тумблер mute синкается всегда (после поднятия громкости с 0 он сразу гаснет,
+    не дожидаясь тика).
+- **aqua (движок)**:
+  - скан `/proc` без fork (`proc_pids(comm)`, `proc_has_cmd(substr)`) вместо `pgrep` в `ensure_cc()`,
+    `night` (`status/toggle`), `set_wallpaper()` (`*-daemon`/`swaybg`);
+  - `read_settings()` кэшируется по `st_mtime_ns`, `write_settings()` обновляет кэш — один прогон
+    `apply()` читает settings.conf один раз вместо 3–4;
+  - `send_notify(msg, ms, title)` — единый хелпер (убраны `notify-send`-плечи и мёртвая переменная в
+    `toggle()`);
+  - удалён кэш-мусор `~/.config/aqua/bin/__pycache__`.
+- **Проверка**: `engine_test` — 25/25 ok (темы, blur/shadows/power/transparency/glass/accent, setting,
+  waybar CSS, niri validate); `aqua night status`, `gen-wallpaper` (кэш), `reload`; UI: панель, слайдер
+  (клик 0 → Muted, подъём → 55% и тумблер сразу off), mute-тумблеры, настройки; CPU: апплет 0.00% в
+  покое, ~0.38% с открытой панелью. Никаких новых зависимостей.
 
