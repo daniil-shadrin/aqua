@@ -332,3 +332,30 @@ mk_bg_glass        #f4f4f4bd / #23252cad         mk_border_glass      #ffffffc2 
     enter/leave — подключён и к `on_settings_enter/leave`; фон-слой панели не получает enter, пока курсор
     не двинется — поэтому `panel_hover` держится за счёт игнора скрытых.
 
+## pass 15 — раскладка/бары и контрол-центр v3 (надёжный ввод)
+
+- waybar: `bar_spacing=10` (было 14) в обеих темах — отступы от вертикального разграничителя
+  (`#custom-sep`) и вокруг модулей чуть плотнее; `#language` — вертикальные отступы
+  `padding: 4px 7px`, `min-height: 0`, `border-radius: 7px` (пилюля больше не обжимает текст).
+- aqua-cc: **один GdkWindow ввода на всю панель** (EventBox), наведение/клики — ручным
+  hit-testing (`add_hit(widget, on_click=, on_enter=, on_leave=, hover=, cursor=)`;
+  `hit_at(x,y)` через `widget.translate_coordinates()` → (x,y) без ok + `get_allocation()`).
+  Причина: `Gtk.Stack` и `Gtk.Revealer` на GTK3/Wayland создают дочерние GdkWindow-подповерхности
+  (у Revealer `has_window=True`), которые перехватывают указатель у окна ввода (leave с detail
+  NONLINEAR, `raise_()` не помогает) → панель «не водится курсором» и закрывается.
+  Поэтому: виды (main/wifi/bt) — обычные Box + show/hide; список Settings — Box + show_all/hide;
+  переключатели — свои CSS-виджеты `.tgl/.tgl-knob` (вместо Gtk.Switch, у него своё окно);
+  курсор — `GdkWindow.set_cursor(pointer|None)` на окне ввода; hover-класс `.hover` — вручную.
+  Gtk.Scale сохраняет своё окно (проверено), его enter/leave только держат панель открытой.
+- Защита от ресайза: `views_box.set_size_request(-1, высота главного вида)` (окно не схлопывается
+  при смене вида — курсор не выпадает из поверхности) + `_guard_resize(450 мс)` — leave от `panel_ev`
+  в это окно игнорируется (композитор шлёт leave при изменении размера окна под курсором).
+- Bluetooth-скан — отдельным потоком (`bluetoothctl --timeout 3 scan on`), сбор данных в `_gather`
+  читает кэш `bluetoothctl devices` (без 3-секундной блокировки).
+- `tools/ptr`: добавлены `rdown/rup` (ПКМ, button 273) и `line x0 y0 x1 y1 steps ms` (плавное
+  движение — проверка наведения без «телепортов»).
+- Проверено: плавный проход курсором по всей панели (75 motion, без закрытий), hover на кнопках/
+  строках/переключателях, клики Night (sunsetr вкл/выкл), Saving (power, 7↔0 layer-rule),
+  Settings (Blur/Shadows: blur=off→3, shadows=off→4 правила), ПКМ по Wi-Fi → вид NM → «‹» обратно,
+  наведение на Bluetooth → список устройств → «‹».
+

@@ -56,6 +56,19 @@ int main(int argc, char **argv) {
         } else if (!strcmp(argv[i], "rup")) {
             zwlr_virtual_pointer_v1_button(vp, now_ms(), 273, 0);
             zwlr_virtual_pointer_v1_frame(vp);
+        } else if (!strcmp(argv[i], "line") && i + 6 < argc) {
+            int x0 = atoi(argv[i+1]), y0 = atoi(argv[i+2]), x1 = atoi(argv[i+3]), y1 = atoi(argv[i+4]);
+            int steps = atoi(argv[i+5]), sm = atoi(argv[i+6]); i += 6;
+            if (steps < 1) steps = 1;
+            for (int k = 1; k <= steps; k++) {
+                uint32_t x = (uint32_t)(x0 + (x1 - x0) * k / steps);
+                uint32_t y = (uint32_t)(y0 + (y1 - y0) * k / steps);
+                zwlr_virtual_pointer_v1_motion_absolute(vp, now_ms(), x, y, 1920, 1200);
+                zwlr_virtual_pointer_v1_frame(vp);
+                wl_display_roundtrip(dpy);
+                if (sm > 0) usleep(sm * 1000);
+            }
+            continue;
         } else if (!strcmp(argv[i], "sleep") && i + 1 < argc) {
             usleep(atoi(argv[++i]) * 1000);
         } else {
