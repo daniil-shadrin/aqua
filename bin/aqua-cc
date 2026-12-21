@@ -516,8 +516,6 @@ class Indicator:
         self.hits = {}            # group -> [hit dicts]
         self._hover = None
         self._ptr_cursor = None
-        self.settings_hover = False
-        self.settings_close_src = None
         self.settings_widgets = {}
         self.toggles = {}
         self._cur_nets = None
@@ -879,7 +877,6 @@ class Indicator:
         row.pack_start(l, True, True, 0)
         row.pack_end(t["box"], False, False, 0)
         self.add_hit(row, group=group, on_click=lambda b: self.toggle_clicked(toggle_name, cb),
-                     on_enter=self.on_settings_enter, on_leave=self.on_settings_leave,
                      hover=False, cursor=True)
         return row
 
@@ -895,14 +892,11 @@ class Indicator:
         hbox.pack_start(lbl, True, True, 0)
         hbox.pack_end(chev, False, False, 0)
         self.settings_widgets["chev"] = chev
-        self.add_hit(hbox, on_click=self.on_settings_header_click,
-                     on_enter=self.on_settings_enter, on_leave=self.on_settings_leave)
+        self.add_hit(hbox, on_click=self.on_settings_header_click)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         content.get_style_context().add_class("tile")
         self.settings_content = content
-        self.add_hit(content, on_enter=self.on_settings_enter, on_leave=self.on_settings_leave,
-                     hover=False, cursor=False)
         r1 = self._toggle_row("Blur — blur, liquid glass", "blur", lambda on: self.set_setting("blur", on))
         r2 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
         content.pack_start(r1, False, False, 0)
@@ -1028,33 +1022,20 @@ class Indicator:
         return self.settings_content.get_visible()
 
     def on_settings_header_click(self, button):
+        # список настроек открывается/закрывается ТОЛЬКО по клику (без hover)
         if self._settings_open():
-            self.settings_hover = False
             self._collapse_settings()
         else:
-            self.on_settings_enter()
+            self._open_settings()
 
-    def on_settings_enter(self, *_):
-        self.settings_hover = True
-        if not self._settings_open():
-            self._guard_resize()
-            self.settings_content.show_all()
-            if "chev" in self.settings_widgets:
-                self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_down"])
-            log("settings open")
-
-    def on_settings_leave(self, *_):
-        self.settings_hover = False
-        if self.settings_close_src:
+    def _open_settings(self):
+        if self._settings_open():
             return
-
-        def check():
-            self.settings_close_src = None
-            if not self.settings_hover and self._settings_open():
-                self._collapse_settings()
-            return False
-
-        self.settings_close_src = GLib.timeout_add(400, check)
+        self._guard_resize()
+        self.settings_content.show_all()
+        if "chev" in self.settings_widgets:
+            self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_down"])
+        log("settings open")
 
     def _collapse_settings(self):
         if self._settings_open():
@@ -1381,7 +1362,6 @@ class Indicator:
                 if self.view != "main":
                     self.set_view("main")
                 if self._settings_open():
-                    self.settings_hover = False
                     self._collapse_settings()
             return False
 
@@ -1394,7 +1374,6 @@ class Indicator:
         if self.view != "main":
             self.set_view("main")
         if self._settings_open():
-            self.settings_hover = False
             self._collapse_settings()
         self.show_panel()
         return False
