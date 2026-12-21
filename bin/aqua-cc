@@ -83,6 +83,9 @@ def read_theme():
             if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
                 v = v[1:-1]
             t[k.strip()] = v
+    acc = str(read_settings().get("accent", "")).strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
+        t["accent"] = acc
     return t
 
 
@@ -137,6 +140,28 @@ def _svg(body, size=20, vb="0 0 24 24"):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
         f'viewBox="{vb}">{body}</svg>'
     )
+
+
+def make_swatch(hexstr, size=16, rad=4.5):
+    """Скруглённый квадрат акцентного цвета (RGBA pixbuf, суперсэмплинг 4x4)."""
+    h = hexstr.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    data = bytearray()
+    ss = 4
+    for y in range(size):
+        for x in range(size):
+            cov = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    cx = min(max(px, rad), size - rad)
+                    cy = min(max(py, rad), size - rad)
+                    if (px - cx) ** 2 + (py - cy) ** 2 <= rad * rad:
+                        cov += 1
+            data += bytes((r, g, b, int(255 * cov / (ss * ss))))
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(bytes(data)), GdkPixbuf.Colorspace.RGB, True, 8, size, size, size * 4)
 
 
 def svg_pixbuf(svg):
@@ -443,6 +468,10 @@ window {{ background: transparent; }}
 .sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
 .hint {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
+entry {{ background: {tile_bg}; color: {ink}; border-radius: 8px; padding: 3px 7px; font-size: 11px;
+         font-weight: 600; min-height: 20px; border: 1px solid transparent; }}
+entry:focus {{ border-color: {acc}; background: {hover_bg}; }}
+entry selection {{ background: {acc}; color: #ffffff; }}
 .strack {{ background: {track}; border-radius: 4px; }}
 .shigh {{ background: {acc}; border-radius: 4px; }}
 .sknob {{ background: #ffffff; border-radius: 999px; box-shadow: 0 1px 4px rgba(0,0,0,0.30); }}
@@ -614,6 +643,7 @@ class Indicator:
         self._build_icons()
         self.pill_img.set_from_pixbuf(self.icons["pill"])
         self._slider_sync()
+        self._sync_accent_ui()
         if "chev" in self.settings_widgets:
             self.settings_widgets["chev"].set_from_pixbuf(
                 self.icons["chev_down"] if self._settings_open() else self.icons["chev_right"]
@@ -772,6 +802,7 @@ class Indicator:
 
     def build_panel(self):
         self.panel_win = layer_window("aqua-cc", 0, 0, 60, 16)  # как у окон: top 60 (бар+gaps), right 16
+        GtkLayerShell.set_keyboard_mode(self.panel_win, GtkLayerShell.KeyboardMode.ON_DEMAND)
         self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.outer.get_style_context().add_class("panel")
         self.outer.set_size_request(300, -1)
@@ -906,6 +937,49 @@ class Indicator:
                      hover=False, cursor=True)
         return row
 
+    def _accent_row(self):
+        row = Gtk.Box(spacing=8)
+        l = Gtk.Label(label="Accent")
+        l.get_style_context().add_class("sw-lbl")
+        l.set_xalign(0)
+        l.set_hexpand(True)
+        self.accent_swatch = Gtk.Image()
+        self.accent_swatch.set_valign(Gtk.Align.CENTER)
+        self.accent_entry = Gtk.Entry()
+        self.accent_entry.set_width_chars(8)
+        self.accent_entry.set_max_length(7)
+        self.accent_entry.set_alignment(0.5)
+        self.accent_entry.set_valign(Gtk.Align.CENTER)
+        self.accent_entry.connect("activate", self.on_accent_activate)
+        self.accent_entry.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+                                     | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.accent_entry.connect("enter-notify-event", self.on_panel_enter)
+        self.accent_entry.connect("motion-notify-event", self.on_panel_enter)
+        self.accent_entry.connect("leave-notify-event", self.on_panel_leave)
+        row.pack_start(l, True, True, 0)
+        row.pack_end(self.accent_entry, False, False, 0)
+        row.pack_end(self.accent_swatch, False, False, 0)
+        self.add_hit(row, on_click=lambda b: self.accent_entry.grab_focus(), hover=False, cursor=False)
+        return row
+
+    def _sync_accent_ui(self):
+        acc = hexrgb(self.theme.get("accent", "#0A84FF")).upper()
+        self.accent_swatch.set_from_pixbuf(make_swatch(acc))
+        if self.accent_entry.get_text().upper() != acc:
+            self.accent_entry.set_text(acc)
+
+    def on_accent_activate(self, entry):
+        raw = entry.get_text().strip()
+        m = re.fullmatch(r"#?([0-9a-fA-F]{6})", raw)
+        if not m:
+            notify_error("Акцент: нужен код вида #RRGGBB")
+            self._sync_accent_ui()
+            return
+        val = "#" + m.group(1).upper()
+        log("accent ->", val)
+        run_async([AQUA_BIN, "accent", val])
+        self._after(1000)
+
     def build_settings(self):
         wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         hbox = Gtk.Box(spacing=6)
@@ -926,9 +1000,11 @@ class Indicator:
         r1 = self._toggle_row("Blur", "blur", lambda on: self.set_setting("blur", on))
         r2 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
         r3 = self._toggle_row("Transparency", "transparency", lambda on: self.set_setting("transparency", on))
+        r4 = self._accent_row()
         content.pack_start(r1, False, False, 0)
         content.pack_start(r2, False, False, 0)
         content.pack_start(r3, False, False, 0)
+        content.pack_start(r4, False, False, 0)
 
         wrap.pack_start(hbox, False, False, 0)
         wrap.pack_start(content, False, False, 0)

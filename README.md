@@ -31,8 +31,9 @@
     **Saving** — энергосбережение (гасит blur, glass и тени),
     **Bluetooth** — клик открывает вид с переключателем питания и списком устройств
     (скан, подключение/отключение, подключённое помечается);
-  - **Settings** (открывается по клику): тумблеры **Blur**, **Shadows**, **Transparency**
-    (см. «Настройки»); панель и уведомления выровнены по сетке окон niri.
+  - **Settings** (открывается по клику): тумблеры **Blur**, **Shadows**, **Transparency** и строка
+    **Accent** (свотч + поле `#RRGGBB`, Enter — применить; см. «Настройки»); панель и уведомления
+    выровнены по сетке окон niri.
 - **Размытие niri** (`background-effect`): waybar, fuzzel, mako, контрол-центр и Alacritty;
   **Liquid Glass**: более прозрачные «стеклянные» фоны и светлая кромка-блик.
 - **fuzzel** в стиле Spotlight, **mako** (баннеры под баром), **alacritty**, **swaylock**, **GTK3/4**.
@@ -125,6 +126,7 @@ aqua glass on|off|toggle|status         # Liquid Glass: прозрачные ф�
 aqua shadows on|off|toggle|status       # тени окон/слоёв/бара
 aqua transparency on|off|toggle|status  # прозрачность: off — непрозрачные фоны и терминал
 aqua power on|off|toggle|status         # энергосбережение: гасит blur + glass + shadows
+aqua accent #RRGGBB | auto | status     # акцентный цвет (auto — акцент темы по умолчанию)
 aqua night on|off|toggle|status         # режим чтения (sunsetr, плавный вход/выход)
 aqua setting blur_passes 4   # blur_offset / blur_noise / blur_saturation
 aqua gen-wallpaper light     # перегенерировать обои темы
@@ -135,7 +137,9 @@ aqua gen-wallpaper light     # перегенерировать обои тем�
 - **Настройки** (в `~/.config/aqua/settings.conf` и в списке Settings панели):
   `blur=on|off` (размытие niri + blur-эффекты), `glass=on|off` (Liquid Glass),
   `shadows=on|off` (тени), `transparency=on|off` (непрозрачные фоны и терминал; blur при этом
-  отключается), `power=on|off` (энергосбережение), `blur_passes/offset/noise/saturation`.
+  отключается), `power=on|off` (энергосбережение), `accent=#RRGGBB` (акцентный цвет: рамка окна,
+  активный воркспейс, fuzzel, mako, GTK, swaylock, панель; пусто — акцент темы),
+  `blur_passes/offset/noise/saturation`.
 - **Режим чтения**: кнопка Night (или `aqua night toggle`) — плавный тёплый фильтр через `sunsetr`
   (конфиг создаётся сам: 3600K, 1.2 с на вход/выход). Нужен `sunsetr` (`cargo install sunsetr`).
 - **Шрифты**: UI — Inter (`fc-match sans-serif` → Inter), терминал — JetBrainsMono Nerd Font 11

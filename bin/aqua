@@ -14,6 +14,7 @@ Usage:
   aqua shadows [on|off|toggle|status] тени окон/слоёв и бара вкл/выкл
   aqua power [on|off|toggle|status] режим энергосбережения (гасит blur, glass, shadows)
   aqua transparency [on|off|toggle|status] прозрачность (off = непрозрачные фоны, blur без эффекта)
+  aqua accent [#RRGGBB|auto|status] акцентный цвет (auto — акцент темы по умолчанию)
   aqua night [on|off|toggle|status] режим чтения (sunsetr: плавное тёплое включение/выключение)
   aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
   aqua startup-wallpaper      автозапуск обоев (niri)
@@ -44,6 +45,7 @@ SETTINGS_DEFAULTS = {
     "shadows": "on",
     "transparency": "on",
     "power": "off",
+    "accent": "",
     "blur_passes": "3",
     "blur_offset": "3.0",
     "blur_noise": "0.02",
@@ -160,6 +162,51 @@ def tokens(theme):
         d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
     d["sw_image"] = str(wallpaper_path(theme["name"]))
     st = read_settings()
+    acc = str(st.get("accent", "")).strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
+        # акцент из настроек: пересчитываем все акцент-зависимые токены от базового accent темы
+        A0 = theme.get("accent", "#0A84FF")
+        a0 = hex2rgb(A0)
+        d["accent"] = acc
+
+        def follow(T0):
+            if not T0:
+                return None
+            core = str(T0).lstrip("#")
+            suf = ""
+            if len(core) == 8:
+                suf, core = core[6:8], core[:6]
+            if len(core) != 6:
+                return None
+            T0c = "#" + core
+            if T0c.upper() == A0.upper():
+                return acc + suf
+            t0 = hex2rgb(T0c)
+            best = None
+            for base in ("#FFFFFF", "#000000", theme.get("surface"), theme.get("paper")):
+                if not base or not re.fullmatch(r"#[0-9a-fA-F]{6}", str(base)):
+                    continue
+                b = hex2rgb(base)
+                den = sum((b[i] - a0[i]) ** 2 for i in range(3))
+                if den == 0:
+                    continue
+                t = sum((t0[i] - a0[i]) * (b[i] - a0[i]) for i in range(3)) / den
+                t = max(0.0, min(1.0, t))
+                err = max(abs(t0[i] - (a0[i] + (b[i] - a0[i]) * t)) for i in range(3))
+                if best is None or err < best[0]:
+                    best = (err, base, t)
+            if best and best[0] <= 16:
+                return mix(acc, best[1], best[2]) + suf
+            # не раскладывается в миксацию — приглушённый вариант (границы)
+            return mix(acc, theme.get("surface", "#26272B"), 0.32) + suf
+
+        for k in ("accent_soft", "ws_active_bg", "border_active", "fz_prompt_color",
+                  "fz_selection_match", "mk_progress", "gtk_accent_bg", "gtk_accent",
+                  "sw_ring_clear", "sw_key_hl", "niri_border_active", "niri_tab_active"):
+            if k in d:
+                v = follow(d[k])
+                if v:
+                    d[k] = v
     blur_on, glass_on, shadows_on, _, transparency = effective(st)
     if not transparency:
         # непрозрачный режим: фоны и терминал — полностью непрозрачные
@@ -224,7 +271,7 @@ def read_settings():
 
 
 def write_settings(data):
-    lines = ["# aqua · настройки: blur/glass/shadows/transparency/power = on|off (power гасит blur+shadows+glass; transparency=off — непрозрачные фоны); blur_passes… — параметры"]
+    lines = ["# aqua · настройки: blur/glass/shadows/transparency/power = on|off; accent=#RRGGBB (пусто — акцент темы); blur_passes… — параметры"]
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
     write_atomic(SETTINGS, "\n".join(lines) + "\n")
@@ -650,6 +697,26 @@ def main(argv):
             print(f"{cmd}: {arg}")
         else:
             print(f"{cmd}: {st.get(cmd, default)}")
+    elif cmd == "accent":
+        st = read_settings()
+        arg = (args[0] if args else "status").strip()
+        if arg.lower() == "auto":
+            st["accent"] = ""
+            write_settings(st)
+            apply(read_state().get("theme") or "light", notify=False)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", "Accent: auto (theme default)"], capture_output=True)
+            print("accent: auto")
+        elif re.fullmatch(r"#?[0-9a-fA-F]{6}", arg):
+            val = "#" + arg.lstrip("#").upper()
+            st["accent"] = val
+            write_settings(st)
+            apply(read_state().get("theme") or "light", notify=False)
+            subprocess.run(["notify-send", "-a", "aqua", "-t", "1800", f"Accent {val}"], capture_output=True)
+            print(f"accent: {val}")
+        elif arg == "status":
+            print(f"accent: {st.get('accent') or 'auto'}")
+        else:
+            die("использование: aqua accent #RRGGBB | auto | status")
     elif cmd == "night":
         arg = args[0] if args else "status"
         b = shutil.which("sunsetr") or next((c for c in (str(HOME / ".cargo/bin/sunsetr"), str(HOME / ".local/bin/sunsetr")) if Path(c).exists()), None)

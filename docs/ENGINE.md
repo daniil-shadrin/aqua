@@ -462,3 +462,21 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   при `min-width` больше текста текст съезжает влево. Поэтому `min-width: 0` + tnum: 1–9 одинаковые,
   10+ — шире естественным образом.
 
+## pass 24 — акцентный цвет в настройках
+
+- Новый ключ `settings.conf`: `accent=#RRGGBB` (пусто = акцент темы по умолчанию: dark #0A84FF, light #0075E8).
+  CLI: `aqua accent #RRGGBB | auto | status` (также работает `aqua setting accent '#RRGGBB'`).
+- Движок (`tokens()`): при заданном `accent` пересчитывает все акцент-зависимые токены от базового accent
+  темы: `accent` (напрямую), `accent_soft`/`ws_active_bg` (смесь с фоном — полупрозрачная пилюля
+  активного воркспейса), `niri_border_active` (приглушённая рамка окна), `niri_tab_active`,
+  `fz_prompt_color`/`fz_selection_match`, `mk_progress` (alpha сохраняется), `gtk_accent_bg`/`gtk_accent`,
+  `sw_ring_clear`/`sw_key_hl`, `border_active`, `accent_soft` (курсор/выделение alacritty).
+  Формула: каждый токен раскладывается как `mix(A0, база, t)` (база — белый/чёрный/surface/paper по МНК,
+  ошибка ≤16); `accent+суффикс` сохраняет альфу. При `accent=` (auto) файлы байт-в-байт совпадают с
+  дефолтным видом (проверено `cmp` для waybar/niri).
+- aqua-cc: в списке Settings новая строка **Accent** — цветной свотч (16×16 RGBA-пиксбуф со скруглением,
+  без Cairo) и поле ввода `#RRGGBB` (Enter → `aqua accent`). Панель получила
+  `KeyboardMode.ON_DEMAND` (клик по полю даёт ввод с клавиатуры); поле/свотч обновляются при смене
+  акцента из CLI. Акцент в апплете (тумблеры, кнопки, ползунок, hover пилюли) берётся из
+  `read_theme()` с учётом override.
+
