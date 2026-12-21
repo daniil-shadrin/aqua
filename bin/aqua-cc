@@ -637,6 +637,8 @@ class Indicator:
         self._mic_ok_prev = None   # для форс-переукладки ползунка при появлении источника
         self._tr_eff = None        # действующая прозрачность (для синка строки Blur)
         self._mako_geom_src = 0    # debounce-таймер пересчёта позиции уведомлений под панелью
+        self._mako_pending = False # ждём первый size-allocate, чтобы включить режим без «прыжка» сверху
+        self._mako_mode_on = False
         self._cur_bat = None
         self._cur_wifi = None
         self.vol_muted = False
@@ -1993,23 +1995,39 @@ class Indicator:
 
     # --- hover / click (single input window) --------------------------------
     @staticmethod
-    def _makoctl(*args):
+    def _makoctl(*args, sync=False):
         try:
-            subprocess.Popen(["makoctl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if sync:
+                subprocess.run(["makoctl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.Popen(["makoctl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
 
     def mako_panel(self, on):
         """Режим mako panel: уведомления под открытой панелью (или возврат в правый верхний угол)."""
-        if not on and self._mako_geom_src:
-            GLib.source_remove(self._mako_geom_src)
-            self._mako_geom_src = 0
-        self._makoctl("mode", "-a" if on else "-r", "panel")
-        if on:
-            self._schedule_mako_geom(60)
+        if not on:
+            if self._mako_geom_src:
+                GLib.source_remove(self._mako_geom_src)
+                self._mako_geom_src = 0
+            self._mako_pending = False
+            if self._mako_mode_on:
+                self._mako_mode_on = False
+                self._makoctl("mode", "-r", "panel")
+            return
+        # включаем режим только ПОСЛЕ того, как прописали правильный outer-margin под высоту панели,
+        # иначе на кадр уведомление оказывается сверху как раньше
+        self._mako_pending = True
+        _w, h = self.panel_win.get_size()
+        if h > 50:
+            self._mako_geom_apply(initial=True)
 
     def _on_panel_alloc(self, *_):
-        if self.panel_win.get_visible():
+        if not self.panel_win.get_visible():
+            return
+        if self._mako_pending:
+            self._mako_geom_apply(initial=True)
+        elif self._mako_mode_on:
             self._schedule_mako_geom(160)
 
     def _schedule_mako_geom(self, ms=160):
@@ -2017,11 +2035,13 @@ class Indicator:
             GLib.source_remove(self._mako_geom_src)
         self._mako_geom_src = GLib.timeout_add(ms, self._mako_geom_apply)
 
-    def _mako_geom_apply(self):
+    def _mako_geom_apply(self, initial=False):
         self._mako_geom_src = 0
         if not self.panel_win.get_visible():
             return False
         _w, h = self.panel_win.get_size()
+        if h <= 50:
+            return False
         # панель: top 60; нижний край = 60 + h; верх тоста = outer_top + strut 44 → outer_top = h + 28
         top = max(16, int(h) + 28)
         path = HOME / ".config/mako/config"
@@ -2048,12 +2068,21 @@ class Indicator:
         if in_sec and not seen:
             out.append(f"outer-margin={top},16,0,0")
         new = "\n".join(out) + "\n"
-        if new != text:
+        changed = new != text
+        if changed:
             try:
                 path.write_text(new)
             except OSError:
                 return False
             log("mako panel top", top)
+        if initial and self._mako_pending:
+            # строгая очерёдность: сначала reload конфига, затем включение режима
+            self._mako_pending = False
+            self._mako_mode_on = True
+            if changed:
+                self._makoctl("reload", sync=True)
+            self._makoctl("mode", "-a", "panel", sync=True)
+        elif changed and self._mako_mode_on:
             self._makoctl("reload")
         return False
 
