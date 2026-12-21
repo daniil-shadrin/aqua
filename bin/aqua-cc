@@ -1560,7 +1560,7 @@ class Indicator:
         s["val"] = val
         self._slider_sync(key)
         pct = int(round(val))
-        self._show_volume(key, pct, False)
+        self._show_volume(key, pct, pct == 0)
         s["pending"] = pct / 100.0
         if not s["timer"]:
             s["timer"] = GLib.timeout_add(45, lambda k=key: self._flush_volume(k))
@@ -1575,24 +1575,21 @@ class Indicator:
         set_volume(v, s["target"])
         self._vol_cached = None
         pct = int(round(s["val"]))
-        if key == "mic":
-            if v <= 0 and not self.mic_muted:
-                self.mic_muted = True          # громкость 0 → mute включился сам
-                self.set_toggle("mic_mute", True)
-                self._show_volume("mic", 0, True)
-            elif v > 0 and self.mic_muted:
+        toggle = "mic_mute" if key == "mic" else "mute"
+        if v <= 0:
+            if not self._muted_state(key):     # громкость 0 → mute включился сам
+                if key == "mic":
+                    self.mic_muted = True
+                else:
+                    self.vol_muted = True
+                self.set_toggle(toggle, True)
+        elif self._muted_state(key):           # громкость > 0 → mute снят
+            if key == "mic":
                 self.mic_muted = False
-                self.set_toggle("mic_mute", False)
-                self._show_volume("mic", pct, False)
-        else:
-            if v <= 0 and not self.vol_muted:
-                self.vol_muted = True
-                self.set_toggle("mute", True)
-                self._show_volume("out", 0, True)
-            elif v > 0 and self.vol_muted:
+            else:
                 self.vol_muted = False
-                self.set_toggle("mute", False)
-                self._show_volume("out", pct, False)
+            self.set_toggle(toggle, False)
+        self._show_volume(key, pct, self._muted_state(key))   # подпись/иконка всегда актуальны
         return False
 
     def on_mute_toggle(self, key, muted):
