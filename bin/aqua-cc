@@ -282,14 +282,26 @@ ICON_FNS = {"moon": icon_moon, "leaf": icon_leaf, "bt": icon_bluetooth, "power":
 
 # ------------------------------------------------------------------ system ---
 def read_battery():
+    """(cap %, status, health % | None) из sysfs: здоровье = full / design."""
     for d in sorted(Path("/sys/class/power_supply").glob("BAT*")):
         try:
             cap = int((d / "capacity").read_text().strip())
             status = (d / "status").read_text().strip()
-            return cap, status
+            health = None
+            for full_n, design_n in (("energy_full", "energy_full_design"),
+                                     ("charge_full", "charge_full_design")):
+                try:
+                    full = int((d / full_n).read_text().strip())
+                    design = int((d / design_n).read_text().strip())
+                    if design > 0 and full > 0:
+                        health = int(round(full * 100.0 / design))
+                        break
+                except Exception:
+                    continue
+            return cap, status, health
         except Exception:
             continue
-    return None, None
+    return None, None, None
 
 
 def _nm_split(line):
@@ -1476,10 +1488,11 @@ class Indicator:
         return False
 
     def _gather(self):
-        d = {"cap": None, "status": None, "net": (True, False, "Disconnected", "offline"),
+        d = {"cap": None, "status": None, "health": None,
+             "net": (True, False, "Disconnected", "offline"),
              "vol": 0.0, "muted": False, "mic_vol": 0.0, "mic_muted": False, "mic_ok": False}
         try:
-            d["cap"], d["status"] = read_battery()
+            d["cap"], d["status"], d["health"] = read_battery()
             self._tickn += 1
             # net/volume: внешние утилиты (nmcli/wpctl) — не чаще раза в 2 тика (5 с),
             # в видах Wi-Fi/после действий (_after сбрасывает кэш) — свежие каждый раз
@@ -1533,16 +1546,19 @@ class Indicator:
         st = d.get("st") or read_settings()
         self.settings = st
 
-        # батарея
-        cap, status = d.get("cap"), d.get("status")
-        if self._cur_bat != (cap, status):
-            self._cur_bat = (cap, status)
+        # батарея (+ здоровье после статуса)
+        cap, status, health = d.get("cap"), d.get("status"), d.get("health")
+        if self._cur_bat != (cap, status, health):
+            self._cur_bat = (cap, status, health)
             ink = hexrgb(self.theme.get("ink", "#1d1e20"))
             if cap is None:
                 self._set_label(self.bat_val, "No battery")
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, 0))
             else:
-                self._set_label(self.bat_val, f"{cap}% · {status}")
+                txt = f"{cap}% · {status}"
+                if health:
+                    txt += f" · {health}% health"
+                self._set_label(self.bat_val, txt)
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, cap))
 
         # сеть
