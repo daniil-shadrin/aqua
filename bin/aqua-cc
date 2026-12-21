@@ -275,6 +275,20 @@ def icon_bluetooth(c):
     )
 
 
+def icon_cpu(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.6" stroke-linecap="round">'
+        '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>'
+        '<rect x="9.7" y="9.7" width="4.6" height="4.6" rx="1"/>'
+        '<line x1="9" y1="3.6" x2="9" y2="6.5"/><line x1="12" y1="3.6" x2="12" y2="6.5"/>'
+        '<line x1="15" y1="3.6" x2="15" y2="6.5"/><line x1="9" y1="17.5" x2="9" y2="20.4"/>'
+        '<line x1="12" y1="17.5" x2="12" y2="20.4"/><line x1="15" y1="17.5" x2="15" y2="20.4"/>'
+        '<line x1="3.6" y1="9" x2="6.5" y2="9"/><line x1="3.6" y1="12" x2="6.5" y2="12"/>'
+        '<line x1="3.6" y1="15" x2="6.5" y2="15"/><line x1="17.5" y1="9" x2="20.4" y2="9"/>'
+        '<line x1="17.5" y1="12" x2="20.4" y2="12"/><line x1="17.5" y1="15" x2="20.4" y2="15"/></g>'
+    )
+
+
 def icon_power(c):
     return _svg(
         f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round">'
@@ -329,6 +343,44 @@ def read_battery():
                 continue
         _BAT["health_done"] = True
     return cap, status, _BAT["health"]
+
+
+_CPU = {"last": None, "ts": 0.0}
+
+
+def _cpu_sample():
+    """(total, idle) из /proc/stat (первая строка cpu)."""
+    try:
+        with open("/proc/stat") as f:
+            parts = f.readline().split()
+        vals = [int(x) for x in parts[1:]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)   # idle + iowait
+        return sum(vals), idle
+    except Exception:
+        return None
+
+
+def read_cpu():
+    """Загрузка CPU в % (дельта с прошлого замера; если он старый/нет — короткий замер 120 мс)."""
+    cur = _cpu_sample()
+    if cur is None:
+        return None
+    now = time.monotonic()
+    prev, prev_ts = _CPU["last"], _CPU["ts"]
+    if prev is not None and 0 < cur[0] - prev[0] and now - prev_ts < 8.0:
+        dt, di = cur[0] - prev[0], cur[1] - prev[1]
+        _CPU["last"], _CPU["ts"] = cur, now
+        return max(0.0, min(100.0, (1.0 - di / dt) * 100.0))
+    _CPU["last"], _CPU["ts"] = cur, now
+    time.sleep(0.12)                      # фоновый поток, UI не блокируется
+    cur2 = _cpu_sample()
+    if cur2 is None:
+        return None
+    dt, di = cur2[0] - cur[0], cur2[1] - cur[1]
+    _CPU["last"], _CPU["ts"] = cur2, time.monotonic()
+    if dt <= 0:
+        return None
+    return max(0.0, min(100.0, (1.0 - di / dt) * 100.0))
 
 
 def _nm_split(line):
@@ -638,6 +690,7 @@ class Indicator:
         self._tr_eff = None        # действующая прозрачность (для синка строки Blur)
         self._cur_bat = None
         self._cur_wifi = None
+        self._cur_cpu = None
         self.vol_muted = False
         self.mic_muted = False
         # views / hit-testing
@@ -704,6 +757,7 @@ class Indicator:
             "mic_mute": svg_pixbuf(icon_mic(sub, muted=True)),           # приглушённая — mute
             "chev_right": svg_pixbuf(icon_chevron(sub, False)),
             "chev_down": svg_pixbuf(icon_chevron(sub, True)),
+            "cpu": svg_pixbuf(icon_cpu(ink)),
             "bat": {},
         }
         for spec in BUTTONS:
@@ -713,6 +767,7 @@ class Indicator:
         self._vol_cat = None
         self._mic_cat = None
         self._cur_bat = None
+        self._cur_cpu = None
         self._cur_wifi = None
         self._cur_nets = None
         self._cur_bt = None
@@ -958,10 +1013,12 @@ class Indicator:
 
         self.wifi_row, self.wifi_icon, self.wifi_val = self._row("Wi-Fi")
         self.bat_row, self.bat_icon, self.bat_val = self._row("Battery")
+        self.cpu_row, self.cpu_icon, self.cpu_val = self._row("CPU")
         status_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         status_tile.get_style_context().add_class("tile")
         status_tile.pack_start(self.wifi_row, False, False, 0)
         status_tile.pack_start(self.bat_row, False, False, 0)
+        status_tile.pack_start(self.cpu_row, False, False, 0)
         self.add_hit(self.wifi_row, on_click=lambda b: self.on_wifi_row_click(b), hover=False, cursor=True)
 
         vol_tile = self.build_volume_tile()
@@ -1529,11 +1586,12 @@ class Indicator:
         return False
 
     def _gather(self):
-        d = {"cap": None, "status": None, "health": None,
+        d = {"cap": None, "status": None, "health": None, "cpu": None,
              "net": (True, False, "Disconnected", "offline"),
              "vol": 0.0, "muted": False, "mic_vol": 0.0, "mic_muted": False, "mic_ok": False}
         try:
             d["cap"], d["status"], d["health"] = read_battery()
+            d["cpu"] = read_cpu()
             tn = self._tickn = self._tickn + 1
             view = self.view
             # сеть: nmcli только в main/wifi; в bt/power показывается кэш (в них сеть не видна)
@@ -1615,6 +1673,15 @@ class Indicator:
                     txt += f" · {health}% health"
                 self._set_label(self.bat_val, txt)
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, cap))
+
+        # CPU
+        cpu = d.get("cpu")
+        cpu_txt = "…" if cpu is None else f"{int(round(cpu))}%"
+        if self._cur_cpu != cpu_txt:
+            self._cur_cpu = cpu_txt
+            self._set_label(self.cpu_val, cpu_txt)
+            if self.icons.get("cpu") is not None:
+                self.cpu_icon.set_from_pixbuf(self.icons["cpu"])
 
         # сеть
         net = d.get("net") or (True, False, "Disconnected", "offline")
