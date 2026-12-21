@@ -612,3 +612,25 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   (клик 0 → Muted, подъём → 55% и тумблер сразу off), mute-тумблеры, настройки; CPU: апплет 0.00% в
   покое, ~0.38% с открытой панелью. Никаких новых зависимостей.
 
+## pass 35 — плавный выезд настроек, кнопки по 3, меню питания
+
+- **Анимация списка настроек**: `settings_content` обёрнут в такой же клип-контейнер
+  (`Gtk.ScrolledWindow`, policy EXTERNAL, `min_content_height 0`, окна `set_pass_through`), как строка
+  Blur. `_open_settings()` показывает клип с высоты 0 и анимирует до natural-высоты контента
+  (`_animate_settings`: 12 шагов × 16 мс, ease-out cubic); `_collapse_settings()` анимирует обратно и
+  скрывает контент по завершении. При скрытии панели/сворачивании из пилюли — мгновенно
+  (`animate=False`). Логическое состояние — `self.settings_open` (раньше `_settings_open()` смотрел на
+  видимость виджета, что ломало бы клики во время закрывающей анимации). Хиты строк настроек
+  обрезаются видимой высотой `settings_clip` (в `hit_at` для потомков `settings_content`).
+  В CSS: `scrolledwindow, scrolledwindow viewport { background: transparent; border: none; }`.
+  Проверено: Transparency и Shadows в списке кликаются через клип (тумблеры переключаются),
+  закрытие/повторное открытие работают, при уходе курсора панель скрывается и список сбрасывается.
+- **Сетка кнопок — максимум 3 в строке**: `BUTTONS` режется по 3 (`range(0, len(BUTTONS), 3)`);
+  адаптация: 1 кнопка → 100%, 2 → 50%, 3 → 33%. Комментарий в начале `bin/aqua-cc` обновлён.
+- **Меню питания**: новая кнопка `Power` (`{"id":"pwr","label":"Power","icon":"power"}`, иконка
+  `icon_power`) занимает вторую строку (1 кнопка → на всю ширину) и открывает вид `power`
+  (`build_power_view`) — строки **Sleep** / **Reboot** / **Shutdown** с пояснениями; `do_power(action)`
+  запускает `systemctl <action>` в фоне (suspend / reboot / poweroff; ошибка → notify-send), панель
+  скрывается. На активной локальной wayland-сессии logind разрешает эти действия без пароля
+  (проверено `pkcheck --action-id org.freedesktop.login1.*` — allowed).
+

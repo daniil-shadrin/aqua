@@ -44,13 +44,14 @@ LOG = HOME / ".cache/aqua-cc.log"
 AQUA_BIN = str(CFG / "bin/aqua")
 
 # ---------------------------------------------------------------- кнопки-плитки ---
-# Адаптивная сетка: до 4 кнопок в строке (1 → 100%, 2 → 50%, 3 → 33%, 4 → 25%),
-# больше 4 — переносятся на следующую строку. Добавляйте свои сюда (id, label, icon):
-# icon: "moon" | "leaf" | "bt" (см. ICON_FNS ниже), а обработчик — в trigger_button().
+# Адаптивная сетка: до 3 кнопок в строке (1 → 100%, 2 → 50%, 3 → 33%),
+# больше 3 — переносятся на следующую строку. Добавляйте свои сюда (id, label, icon):
+# icon: "moon" | "leaf" | "bt" | "power" (см. ICON_FNS ниже), а обработчик — в trigger_button().
 BUTTONS = [
     {"id": "night", "label": "Night", "icon": "moon"},
     {"id": "power", "label": "Saving", "icon": "leaf"},
     {"id": "bt", "label": "Bluetooth", "icon": "bt"},
+    {"id": "pwr", "label": "Power", "icon": "power"},
 ]
 
 
@@ -262,13 +263,20 @@ def icon_bluetooth(c):
     )
 
 
+def icon_power(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round">'
+        '<path d="M12 3.5v8"/><path d="M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/></g>'
+    )
+
+
 def icon_chevron(c, down=True):
     path = "M6 9l6 6 6-6" if down else "M9 6l6 6-6 6"
     return _svg(f'<path d="{path}" fill="none" stroke="{c}" stroke-width="2.2" '
                 'stroke-linecap="round" stroke-linejoin="round"/>', size=12)
 
 
-ICON_FNS = {"moon": icon_moon, "leaf": icon_leaf, "bt": icon_bluetooth}
+ICON_FNS = {"moon": icon_moon, "leaf": icon_leaf, "bt": icon_bluetooth, "power": icon_power}
 
 
 # ------------------------------------------------------------------ system ---
@@ -482,6 +490,7 @@ window {{ background: transparent; }}
 .pill.hover {{ background: {acc}; }}
 .panel {{ background: {rgba(bg)}; border: 1px solid {border}; border-radius: 26px; padding: 12px;
           box-shadow: inset 0 1px 0 {rim}; }}
+scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none; }}
 .tile {{ background: {tile_bg}; border-radius: 18px; padding: 10px 12px; }}
 .sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
@@ -575,6 +584,8 @@ class Indicator:
         self._ptr = (0.0, 0.0)     # последние координаты указателя в окне панели
         self._blur_src = 0         # источник анимации раскрытия строки Blur
         self._after_src = 0        # отложенный refresh (один таймер вместо нескольких)
+        self._settings_src = 0     # анимация выезда/сворачивания списка настроек
+        self.settings_open = False # логическое состояние (список открыт/открывается)
         self._cur_bat = None
         self._cur_wifi = None
         self.vol_muted = False
@@ -721,6 +732,12 @@ class Indicator:
                 a = w.get_allocation()
                 y0, y1 = ty, ty + a.height
                 cl = d.get("clip")
+                if cl is None:
+                    try:
+                        if w is self.settings_content or w.is_ancestor(self.settings_content):
+                            cl = self.settings_clip     # строки настроек видны только в пределах клипа
+                    except Exception:
+                        cl = None
                 if cl is not None:
                     if not cl.get_mapped() or not cl.get_visible():
                         continue
@@ -858,6 +875,7 @@ class Indicator:
             "main": self.build_main_view(),
             "wifi": self.build_wifi_view(),
             "bt": self.build_bt_view(),
+            "power": self.build_power_view(),
         }
         for v in self.views.values():
             self.views_box.pack_start(v, True, True, 0)
@@ -878,9 +896,11 @@ class Indicator:
         self.panel_win.connect("button-release-event", self.on_panel_release)
         # показать всё, кроме настроек и второстепенных видов (panel_win.show() без show_all)
         self.outer.show_all()
+        self.settings_clip.hide()
         self.settings_content.hide()
-        self.views["wifi"].hide()
-        self.views["bt"].hide()
+        for name, view in self.views.items():
+            if name != "main":
+                view.hide()
 
     # ---- main view
     def build_main_view(self):
@@ -898,8 +918,8 @@ class Indicator:
 
         # ---- адаптивная сетка кнопок (группа; редактируется через BUTTONS сверху файла)
         self.buttons_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        for i in range(0, len(BUTTONS), 4):
-            chunk = BUTTONS[i:i + 4]
+        for i in range(0, len(BUTTONS), 3):
+            chunk = BUTTONS[i:i + 3]
             grid = Gtk.Grid(column_homogeneous=True, column_spacing=8)
             for col, spec in enumerate(chunk):
                 b = self._make_button(spec)
@@ -1087,8 +1107,18 @@ class Indicator:
         for d in self.hits.get("main", []):
             if d["w"] is self.blur_row:
                 d["clip"] = self.blur_clip
+        # клип-контейнер (GtkScrolledWindow, сквозной для указателя): список настроек
+        # плавно выезжает вниз из-под строки Settings и так же плавно сворачивается
+        self.settings_clip = Gtk.ScrolledWindow()
+        self.settings_clip.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+        self.settings_clip.set_shadow_type(Gtk.ShadowType.NONE)
+        self.settings_clip.set_propagate_natural_height(False)
+        self.settings_clip.set_min_content_height(0)
+        self.settings_clip.set_size_request(-1, 0)
+        self.settings_clip.add(content)
+        self.settings_clip.connect("map-event", lambda *_: (GLib.idle_add(self._settings_pass_through), False)[1])
         wrap.pack_start(hbox, False, False, 0)
-        wrap.pack_start(content, False, False, 0)
+        wrap.pack_start(self.settings_clip, False, False, 0)
         return wrap
 
     # ---- wifi view (NetworkManager)
@@ -1104,11 +1134,12 @@ class Indicator:
         t.get_style_context().add_class("value")
         t.set_xalign(0)
         t.set_hexpand(True)
-        tg = self.make_toggle(toggle_name)
-        self.add_hit(tg["box"], on_click=lambda b: self.toggle_clicked(toggle_name, cb))
         head.pack_start(back, False, False, 0)
         head.pack_start(t, True, True, 0)
-        head.pack_end(tg["box"], False, False, 0)
+        if toggle_name:
+            tg = self.make_toggle(toggle_name)
+            self.add_hit(tg["box"], on_click=lambda b: self.toggle_clicked(toggle_name, cb))
+            head.pack_end(tg["box"], False, False, 0)
         return head
 
     def build_wifi_view(self):
@@ -1141,6 +1172,41 @@ class Indicator:
         v.pack_start(self.bt_listbox, False, False, 0)
         return v
 
+    def build_power_view(self):
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        head = self._view_header("Power", None, None)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.get_style_context().add_class("tile")
+        rows = (
+            ("Sleep", "Приостановить систему", "suspend"),
+            ("Reboot", "Перезагрузить компьютер", "reboot"),
+            ("Shutdown", "Выключить компьютер", "poweroff"),
+        )
+        for title, meta, act in rows:
+            box.pack_start(
+                self._net_row(title, meta, on_click=lambda b, a=act: self.do_power(a, b), group="main"),
+                False, False, 0)
+        v.pack_start(head, False, False, 0)
+        v.pack_start(box, False, False, 0)
+        return v
+
+    def do_power(self, action, button=None):
+        if button is not None and button != 1:
+            return
+        log("power", action)
+        self.panel_win.hide()
+        self._clear_hover()
+
+        def work():
+            try:
+                r = subprocess.run(["systemctl", action], capture_output=True, text=True, timeout=25)
+                if r.returncode != 0:
+                    GLib.idle_add(notify_error, f"Power ({action}): {r.stderr.strip() or 'ошибка'}")
+            except Exception as e:
+                GLib.idle_add(notify_error, f"Power ({action}): {e}")
+        threading.Thread(target=work, daemon=True).start()
+        self.set_view("main")
+
     # --- views / actions ---------------------------------------------------
     def set_view(self, name):
         if name == self.view:
@@ -1172,6 +1238,9 @@ class Indicator:
             self._engine("power", "toggle", after=900)
         elif sid == "bt":
             self.set_view("bt")
+            return
+        elif sid == "pwr":
+            self.set_view("power")
             return
 
     def toggle_clicked(self, name, cb):
@@ -1216,7 +1285,22 @@ class Indicator:
         self._after_src = GLib.timeout_add(ms, cb)
 
     def _settings_open(self):
-        return self.settings_content.get_visible()
+        return self.settings_open
+
+    @staticmethod
+    def _pt_walk(w):
+        if w is None:
+            return
+        w.set_pass_through(True)
+        for c in (w.get_children() or []):
+            Indicator._pt_walk(c)
+
+    def _settings_pass_through(self):
+        try:
+            self._pt_walk(self.settings_clip.get_window())
+        except Exception:
+            pass
+        return False
 
     def on_settings_header_click(self, button):
         # список настроек открывается/закрывается ТОЛЬКО по клику (без hover)
@@ -1232,17 +1316,9 @@ class Indicator:
     def _blur_pass_through(self):
         """Окна клип-контейнера не должны перехватывать указатель (клики идут в окно панели)."""
         try:
-            wins = [self.blur_clip.get_window()]
+            self._pt_walk(self.blur_clip.get_window())
         except Exception:
-            wins = [None]
-        def walk(w):
-            if w is None:
-                return
-            w.set_pass_through(True)
-            for c in (w.get_children() or []):
-                walk(c)
-        for w in wins:
-            walk(w)
+            pass
         return False
 
     def _sync_blur_row(self):
@@ -1303,23 +1379,83 @@ class Indicator:
         self._guard_resize(450)
         self._blur_src = GLib.timeout_add(16, tick)
 
+    def _settings_height(self):
+        _mn, nat = self.settings_content.get_preferred_height()
+        return max(1, int(nat))
+
     def _open_settings(self):
         if self._settings_open():
             return
+        self.settings_open = True
         self._guard_resize()
+        if self._settings_src:
+            GLib.source_remove(self._settings_src)
+            self._settings_src = 0
+        self.settings_clip.set_size_request(-1, 0)
+        self.settings_clip.show()
         self.settings_content.show_all()
         self._sync_blur_row()
+        GLib.idle_add(self._settings_pass_through)
         if "chev" in self.settings_widgets:
             self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_down"])
         log("settings open")
+        self._animate_settings(True)
 
-    def _collapse_settings(self):
-        if self._settings_open():
-            self._guard_resize()
+    def _collapse_settings(self, animate=True):
+        if not self._settings_open():
+            return
+        self.settings_open = False
+        self._guard_resize()
+        if "chev" in self.settings_widgets:
+            self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_right"])
+        log("settings close")
+        if not animate or not self.panel_win.get_visible():
+            if self._settings_src:
+                GLib.source_remove(self._settings_src)
+                self._settings_src = 0
+            self.settings_clip.set_size_request(-1, 0)
+            self.settings_clip.hide()
             self.settings_content.hide()
-            if "chev" in self.settings_widgets:
-                self.settings_widgets["chev"].set_from_pixbuf(self.icons["chev_right"])
-            log("settings close")
+            return
+        self._animate_settings(False)
+
+    def _animate_settings(self, show):
+        if self._settings_src:
+            GLib.source_remove(self._settings_src)
+            self._settings_src = 0
+        full_h = self._settings_height()
+        if show:
+            start, end = 0.0, float(full_h)
+        else:
+            start = float(self.settings_clip.get_allocated_height() or full_h)
+            end = 0.0
+        if abs(end - start) < 0.5:
+            self.settings_clip.set_size_request(-1, int(end))
+            if not show:
+                self.settings_clip.hide()
+                self.settings_content.hide()
+            return
+        steps = 12 if full_h > 120 else 8
+        state = {"i": 0}
+
+        def tick():
+            state["i"] += 1
+            t = state["i"] / steps
+            e = 1 - (1 - t) ** 3  # ease-out
+            h = start + (end - start) * e
+            self._guard_resize(300)
+            self.settings_clip.set_size_request(-1, max(0, int(round(h))))
+            if state["i"] >= steps:
+                self._settings_src = 0
+                self.settings_clip.set_size_request(-1, int(end))
+                if not show:
+                    self.settings_clip.hide()
+                    self.settings_content.hide()
+                self._guard_resize(450)
+                return False
+            return True
+        self._guard_resize(450)
+        self._settings_src = GLib.timeout_add(16, tick)
 
     # --- data --------------------------------------------------------------
     def refresh(self, *_):
@@ -1791,7 +1927,7 @@ class Indicator:
                 if self.view != "main":
                     self.set_view("main")
                 if self._settings_open():
-                    self._collapse_settings()
+                    self._collapse_settings(animate=False)
             return False
 
         self.hide_src = GLib.timeout_add(260, check)
@@ -1803,7 +1939,7 @@ class Indicator:
         if self.view != "main":
             self.set_view("main")
         if self._settings_open():
-            self._collapse_settings()
+            self._collapse_settings(animate=False)
         self.show_panel()
         return False
 
