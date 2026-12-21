@@ -20,6 +20,11 @@ window#waybar {
     padding: {{bar_padding}};
 }
 
+/* окно тултипа — прозрачное: скруглённые углы рисует сам tooltip, без чёрных острых углов */
+window {
+    background-color: transparent;
+}
+
 tooltip {
     background: {{surface_raised}};
     border: 1px solid {{border_inactive}};
