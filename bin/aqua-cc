@@ -691,7 +691,9 @@ class Indicator:
         self._cur_bat = None
         self._cur_wifi = None
         self._cur_cpu = None
-        self._slide_src = 0        # таймер плавного появления панели (сдвиг по margin top)
+        self._slide_src = 0        # таймер слайд-анимации панели (margin top)
+        self._slide_cb = None      # колбэк завершения slide-out (скрыть панель)
+        self._cur_top = 60         # текущий margin top панели
         self.vol_muted = False
         self.mic_muted = False
         # views / hit-testing
@@ -2057,34 +2059,77 @@ class Indicator:
 
     # --- hover / click (single input window) --------------------------------
     def _panel_margin_top(self, v):
-        GtkLayerShell.set_margin(self.panel_win, GtkLayerShell.Edge.TOP, int(v))
+        v = int(max(0, v))
+        self._cur_top = v
+        GtkLayerShell.set_margin(self.panel_win, GtkLayerShell.Edge.TOP, v)
 
     def _panel_slide_stop(self):
         if self._slide_src:
             GLib.source_remove(self._slide_src)
             self._slide_src = 0
+        self._slide_cb = None
         self._panel_margin_top(60)          # штатный top панели
 
-    def _panel_slide_in(self):
-        """Плавное появление панели: выезд сверху на 16 px вниз (margin top 44→60, 7 кадров × 16 мс)."""
+    def _panel_slide(self, start, end, steps, ease_out, done=None):
+        """Анимация margin top панели: start→end за steps кадров × 16 мс."""
         if self._slide_src:
             GLib.source_remove(self._slide_src)
             self._slide_src = 0
-        steps, dist, base = 7, 16, 60
-        self._panel_margin_top(base - dist)
+        self._slide_cb = done
+        self._panel_margin_top(start)
         st = {"i": 0}
 
         def step():
             st["i"] += 1
             t = st["i"] / steps
-            self._panel_margin_top(round(base - dist * (1.0 - t) ** 3))
+            e = (1.0 - (1.0 - t) ** 3) if ease_out else (t * t)   # in: ease-out cubic, out: ease-in
             if st["i"] >= steps:
+                self._panel_margin_top(end)
                 self._slide_src = 0
-                self._panel_margin_top(base)
+                cb, self._slide_cb = self._slide_cb, None
+                if cb:
+                    cb()
                 return False
+            self._panel_margin_top(round(start + (end - start) * e))
             return True
 
         self._slide_src = GLib.timeout_add(16, step)
+
+    def _panel_slide_in(self):
+        """Плавное появление: выезд сверху вниз (44→60, 16 px, ease-out cubic)."""
+        if self._slide_src:
+            GLib.source_remove(self._slide_src)
+            self._slide_src = 0
+            self._slide_cb = None
+        start = self._cur_top if self.panel_win.get_visible() else 44
+        if start >= 60:
+            self._panel_margin_top(60)
+            return
+        steps = 7 if start <= 44 else max(2, round(7 * (60 - start) / 16))
+        self._panel_slide(start, 60, steps, True)
+
+    def _panel_slide_out(self, done):
+        """Плавное скрытие: уезд вверх под бар (текущий top→44, 16 px, ease-in)."""
+        start = self._cur_top
+        if start <= 44:
+            self._panel_margin_top(60)
+            done()
+            return
+        steps = max(2, round(7 * (start - 44) / 16))
+        self._panel_slide(start, 44, steps, False, done)
+
+    def _hide_panel(self):
+        if not self.panel_win.get_visible() or self._slide_cb is not None:
+            return
+        self._panel_slide_out(self._finish_hide)
+
+    def _finish_hide(self):
+        self.panel_win.hide()
+        self._clear_hover()
+        if self.view != "main":
+            self.set_view("main")
+        if self._settings_open():
+            self._collapse_settings(animate=False)
 
     def show_panel(self):
         log("show_panel")
@@ -2117,12 +2162,7 @@ class Indicator:
             if not self.pill_hover and not self.panel_hover and not self.interacting:
                 log("hide")
                 self._stop_overlap_watch()
-                self.panel_win.hide()
-                self._clear_hover()
-                if self.view != "main":
-                    self.set_view("main")
-                if self._settings_open():
-                    self._collapse_settings(animate=False)
+                self._hide_panel()
             return False
 
         self.hide_src = GLib.timeout_add(260, check)
@@ -2261,7 +2301,7 @@ class Indicator:
     def on_pill_click(self, _w, event):
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 1:
             self._stop_overlap_watch()
-            self.panel_win.hide()
+            self._hide_panel()
             subprocess.Popen(
                 [str(HOME / ".local/bin/toggle-theme")],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
