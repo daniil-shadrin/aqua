@@ -507,9 +507,11 @@ entry selection {{ background: {acc}; color: #ffffff; }}
 .netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
 .netrow.active .title {{ color: {acc}; }}
 .netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
-.tgl {{ min-width: 40px; min-height: 22px; border-radius: 999px; background: {track}; }}
+.vol-lbl {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
+.vol-num {{ color: {ink}; font-size: 12px; font-weight: 600; }}
+.tgl {{ min-width: 32px; min-height: 18px; border-radius: 999px; background: {track}; }}
 .tgl.on {{ background: {acc}; }}
-.tgl-knob {{ min-width: 18px; min-height: 18px; border-radius: 999px; background: #ffffff;
+.tgl-knob {{ min-width: 14px; min-height: 14px; border-radius: 999px; background: #ffffff;
              margin: 2px; box-shadow: {knob_shadow}; }}
 """
 
@@ -920,10 +922,10 @@ class Indicator:
             grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             head = Gtk.Box(spacing=8)
             tl = Gtk.Label(label=title)
-            tl.get_style_context().add_class("sub")
+            tl.get_style_context().add_class("vol-lbl")
             tl.set_xalign(0)
             tl.set_hexpand(True)
-            val_lbl.get_style_context().add_class("value")
+            val_lbl.get_style_context().add_class("vol-num")
             val_lbl.set_xalign(1)
             tgl = self.make_toggle(toggle_name)
             head.pack_start(tl, True, True, 0)
@@ -1402,30 +1404,34 @@ class Indicator:
             self._set_label(self.wifi_val, f"{title} · {detail}" if detail else title)
             self.wifi_icon.set_from_pixbuf(self.icons["wifi_on" if connected else "wifi_off"])
 
-        # громкость (колонка) + тумблер mute
+        # громкость (колонка) + тумблер mute; 0% приравнивается к mute
         self.vol_muted = d.get("muted", False)
+        out_pct = round(self.sliders["out"]["val"])
         if not (self.interacting and self._drag_key == "out"):
-            pct = round(d.get("vol", 0.0) * 100)
-            s = self.sliders["out"]
-            if abs(s["val"] - pct) >= 0.5:
-                s["val"] = float(pct)
-            self._show_volume("out", pct, self.vol_muted)
+            out_pct = round(d.get("vol", 0.0) * 100)
+            so = self.sliders["out"]
+            if abs(so["val"] - out_pct) >= 0.5:
+                so["val"] = float(out_pct)
+        out_mute = self.vol_muted or out_pct == 0
+        self._show_volume("out", out_pct, out_mute)
         self._slider_sync("out")
-        self.set_toggle("mute", self.vol_muted)
+        self.set_toggle("mute", out_mute)
 
-        # микрофон + тумблер mute
+        # микрофон + тумблер mute; 0% приравнивается к mute
         mic_ok = bool(d.get("mic_ok", False))
         self.sliders["mic"]["group"].set_visible(mic_ok)
         if mic_ok:
             self.mic_muted = d.get("mic_muted", False)
+            ms = self.sliders["mic"]
+            mic_pct = round(ms["val"])
             if not (self.interacting and self._drag_key == "mic"):
-                mpct = round(d.get("mic_vol", 0.0) * 100)
-                ms = self.sliders["mic"]
-                if abs(ms["val"] - mpct) >= 0.5:
-                    ms["val"] = float(mpct)
-                self._show_volume("mic", mpct, self.mic_muted)
+                mic_pct = round(d.get("mic_vol", 0.0) * 100)
+                if abs(ms["val"] - mic_pct) >= 0.5:
+                    ms["val"] = float(mic_pct)
+            mic_mute = self.mic_muted or mic_pct == 0
+            self._show_volume("mic", mic_pct, mic_mute)
             self._slider_sync("mic")
-            self.set_toggle("mic_mute", self.mic_muted)
+            self.set_toggle("mic_mute", mic_mute)
 
         # кнопки
         self._update_buttons(st, d.get("night", False), d.get("bt_on", False))
