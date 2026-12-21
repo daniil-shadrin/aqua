@@ -47,6 +47,7 @@ tooltip label {
     font-size: {{bar_font_size}};
     font-weight: 500;
     min-width: 0;           /* сброс дефолтного min-width waybar: кнопка = текст + равные поля */
+    font-feature-settings: "tnum";   /* табличные цифры: пилюли 1..9 одинаковой ширины */
     transition: background 120ms ease, color 120ms ease;
 }
 
