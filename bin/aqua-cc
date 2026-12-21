@@ -900,7 +900,7 @@ class Indicator:
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         content.get_style_context().add_class("tile")
         self.settings_content = content
-        r1 = self._toggle_row("Blur — blur, liquid glass", "blur", lambda on: self.set_setting("blur", on))
+        r1 = self._toggle_row("Blur", "blur", lambda on: self.set_setting("blur", on))
         r2 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
         r3 = self._toggle_row("Transparency", "transparency", lambda on: self.set_setting("transparency", on))
         content.pack_start(r1, False, False, 0)
