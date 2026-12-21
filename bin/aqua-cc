@@ -45,7 +45,8 @@ AQUA_BIN = str(CFG / "bin/aqua")
 
 # ---------------------------------------------------------------- кнопки-плитки ---
 # Адаптивная сетка: до 3 кнопок в строке (1 → 100%, 2 → 50%, 3 → 33%),
-# больше 3 — переносятся на следующую строку. Добавляйте свои сюда (id, label, icon):
+# больше 3 — переносятся на следующую строку. ПОСЛЕДНЯЯ кнопка списка всегда занимает
+# отдельную строку на всю ширину (100%) — сейчас это Power; добавляйте свои перед ней:
 # icon: "moon" | "leaf" | "bt" | "power" (см. ICON_FNS ниже), а обработчик — в trigger_button().
 BUTTONS = [
     {"id": "night", "label": "Night", "icon": "moon"},
@@ -486,7 +487,7 @@ def build_css(t, st):
     knob_shadow = "0 1px 2px rgba(0,0,0,0.25)"
     return f"""
 window {{ background: transparent; }}
-.pill {{ border-radius: 999px; background: {dot_bg}; }}
+.pill {{ border-radius: 999px; background: {dot_bg}; transition: background 140ms ease; }}
 .pill.hover {{ background: {acc}; }}
 .panel {{ background: {rgba(bg)}; border: 1px solid {border}; border-radius: 26px; padding: 12px;
           box-shadow: inset 0 1px 0 {rim}; }}
@@ -496,32 +497,35 @@ scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
 .hint {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 entry {{ background: {tile_bg}; color: {ink}; border-radius: 8px; padding: 3px 7px; font-size: 11px;
-         font-weight: 600; min-height: 20px; border: 1px solid transparent; }}
+         font-weight: 600; min-height: 20px; border: 1px solid transparent;
+         transition: background 140ms ease, border-color 140ms ease; }}
 entry:focus {{ border-color: {acc}; background: {hover_bg}; }}
 entry selection {{ background: {acc}; color: #ffffff; }}
 .strack {{ background: {track}; border-radius: 4px; }}
 .shigh {{ background: {acc}; border-radius: 4px; }}
 .sknob {{ background: #ffffff; border-radius: 999px; box-shadow: 0 1px 4px rgba(0,0,0,0.30); }}
-.btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px; }}
+.btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px;
+        transition: background 140ms ease; }}
 .btn.hover {{ background: {hover_bg}; }}
 .btn.active {{ background: {acc}; }}
-.lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; }}
+.lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; transition: color 140ms ease; }}
 .btn.active .lbl {{ color: #ffffff; }}
-.gear {{ border-radius: 12px; padding: 8px 10px; }}
+.gear {{ border-radius: 12px; padding: 8px 10px; transition: background 140ms ease; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
-.netrow {{ border-radius: 10px; padding: 6px 8px; }}
+.netrow {{ border-radius: 10px; padding: 6px 8px; transition: background 140ms ease; }}
 .netrow.hover {{ background: {hover_bg}; }}
-.netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
+.netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color 140ms ease; }}
 .netrow.active .title {{ color: {acc}; }}
 .netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .vol-lbl {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .vol-num {{ color: {ink}; font-size: 12px; font-weight: 600; }}
-.tgl {{ min-width: 32px; min-height: 18px; border-radius: 999px; background: {track}; }}
+.tgl {{ min-width: 32px; min-height: 18px; border-radius: 999px; background: {track};
+        transition: background 140ms ease; }}
 .tgl.on {{ background: {acc}; }}
 .tgl-knob {{ min-width: 14px; min-height: 14px; border-radius: 999px; background: #ffffff;
-             margin: 2px; box-shadow: {knob_shadow}; }}
+             margin: 2px; box-shadow: {knob_shadow}; transition: margin 120ms ease; }}
 """
 
 
@@ -918,13 +922,18 @@ class Indicator:
 
         # ---- адаптивная сетка кнопок (группа; редактируется через BUTTONS сверху файла)
         self.buttons_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        for i in range(0, len(BUTTONS), 3):
-            chunk = BUTTONS[i:i + 3]
+        regular = BUTTONS[:-1]           # все, кроме последней (она — во всю ширину)
+        for i in range(0, len(regular), 3):
+            chunk = regular[i:i + 3]
             grid = Gtk.Grid(column_homogeneous=True, column_spacing=8)
             for col, spec in enumerate(chunk):
                 b = self._make_button(spec)
                 grid.attach(b["box"], col, 0, 1, 1)
             self.buttons_group.pack_start(grid, False, False, 0)
+        if BUTTONS:
+            last = self._make_button(BUTTONS[-1])
+            last["box"].set_hexpand(True)
+            self.buttons_group.pack_start(last["box"], False, False, 0)
 
         v.pack_start(status_tile, False, False, 0)
         v.pack_start(vol_tile, False, False, 0)
