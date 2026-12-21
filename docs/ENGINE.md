@@ -416,3 +416,18 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   кликнет по Settings или панель не скроется (при скрытии — `_collapse_settings()`, при повторном
   наведении на пилюлю — тоже свёрнут).
 
+## pass 20 — «Transparency» в настройках панели
+
+- Новый ключ `transparency=on|off` (по умолчанию on) в `settings.conf`, CLI
+  `aqua transparency on|off|toggle|status` (в общей группе blur/glass/shadows/power), исключён из
+  `aqua setting`.
+- `effective(st)` теперь 5 значений: `(blur, glass, shadows, power, transparency)`;
+  при `transparency=off` → `blur=False`, `glass=False` (непрозрачным фонам blur не нужен, экономия CPU),
+  тени остаются по своему переключателю.
+- `tokens()` при выключенной прозрачности: `bar_bg`, `fz_bg`, `mk_bg` → все hex-цвета в alpha ff
+  (функция `opaque()`, понимает и `linear-gradient(...)`), `term_opacity=1.0` (alacritty непрозрачный).
+- `effects_block()`: blur-правила и `blur { off }` считаются по effective → при transparency=off
+  niri получает `blur { off }` и только shadow layer-rule (3 шт.).
+- aqua-cc: в списке Settings третья строка **Transparency** (`.tgl`, `set_setting("transparency", on)`);
+  `build_css()` при `transparency=off` рисует панель полностью непрозрачной (`rgba(mk_bg, 1.0)`).
+

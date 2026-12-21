@@ -87,7 +87,7 @@ def read_theme():
 
 
 def read_settings():
-    d = {"blur": "on", "glass": "on", "shadows": "on", "power": "off"}
+    d = {"blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off"}
     p = CFG / "settings.conf"
     if p.exists():
         for line in p.read_text().splitlines():
@@ -100,10 +100,11 @@ def read_settings():
 
 def effective(st):
     power = st.get("power", "off") == "on"
-    blur = st.get("blur", "on") == "on" and not power
+    transparency = st.get("transparency", "on") == "on"
+    blur = st.get("blur", "on") == "on" and not power and transparency
     shadows = st.get("shadows", "on") == "on" and not power
     glass = st.get("glass", "on") == "on" and blur
-    return blur, glass, shadows, power
+    return blur, glass, shadows, power, transparency
 
 
 def rgba(hexstr, alpha=None):
@@ -394,13 +395,15 @@ def notify_error(text):
 
 # --------------------------------------------------------------------- css ---
 def build_css(t, st):
-    blur, glass, shadows, power = effective(st)
+    blur, glass, shadows, power, transparency = effective(st)
     if glass and t.get("mk_bg_glass"):
         bg = t["mk_bg_glass"]
     elif blur and t.get("mk_bg_blur"):
         bg = t["mk_bg_blur"]
     else:
         bg = t.get("mk_bg", "#f4f4f4f2")
+    if not transparency:
+        bg = rgba(bg, 1.0)  # непрозрачная панель
     border = rgba(t.get("mk_border_glass", "#ffffffcc") if glass else t.get("mk_border", "#c8cbd2a6"))
     ink = hexrgb(t.get("ink", "#1d1e20"))
     sub = hexrgb(t.get("ink_secondary", "#6e6e73"))
@@ -899,8 +902,10 @@ class Indicator:
         self.settings_content = content
         r1 = self._toggle_row("Blur — blur, liquid glass", "blur", lambda on: self.set_setting("blur", on))
         r2 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
+        r3 = self._toggle_row("Transparency", "transparency", lambda on: self.set_setting("transparency", on))
         content.pack_start(r1, False, False, 0)
         content.pack_start(r2, False, False, 0)
+        content.pack_start(r3, False, False, 0)
 
         wrap.pack_start(hbox, False, False, 0)
         wrap.pack_start(content, False, False, 0)
@@ -1132,9 +1137,10 @@ class Indicator:
         self._update_buttons(st, d.get("night", False), d.get("bt_on", False))
 
         # переключатели настроек
-        blur_on, _, shadows_on, _ = effective(st)
+        blur_on, _, shadows_on, _, transparency_on = effective(st)
         self.set_toggle("blur", blur_on)
         self.set_toggle("shadows", shadows_on)
+        self.set_toggle("transparency", transparency_on)
 
         if self.view == "wifi":
             self._update_wifi_view(d, net)

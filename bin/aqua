@@ -13,6 +13,7 @@ Usage:
   aqua glass [on|off|toggle|status] «жидкое стекло»: прозрачные фоны + блик на кромке
   aqua shadows [on|off|toggle|status] тени окон/слоёв и бара вкл/выкл
   aqua power [on|off|toggle|status] режим энергосбережения (гасит blur, glass, shadows)
+  aqua transparency [on|off|toggle|status] прозрачность (off = непрозрачные фоны, blur без эффекта)
   aqua night [on|off|toggle|status] режим чтения (sunsetr: плавное тёплое включение/выключение)
   aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
   aqua startup-wallpaper      автозапуск обоев (niri)
@@ -41,6 +42,7 @@ SETTINGS_DEFAULTS = {
     "blur": "on",
     "glass": "on",
     "shadows": "on",
+    "transparency": "on",
     "power": "off",
     "blur_passes": "3",
     "blur_offset": "3.0",
@@ -64,13 +66,21 @@ update_interval = 30
 """
 
 
+def opaque(v):
+    """Сделать все hex-цвета в значении полностью непрозрачными (#rrggbbaa → #rrggbbff)."""
+    v = str(v)
+    return re.sub(r"#([0-9a-fA-F]{6})[0-9a-fA-F]{2}\b", r"#\1ff", v)
+
+
 def effective(st):
-    """Действующие режимы: power saver гасит blur/shadows/glass; glass живёт только при blur."""
+    """Действующие режимы: power saver гасит blur/shadows/glass; glass живёт только при blur;
+    transparency=off убирает прозрачность (непрозрачные фоны, без blur-эффектов)."""
     power = st.get("power", "off") == "on"
-    blur = st.get("blur", "on") == "on" and not power
+    transparency = st.get("transparency", "on") == "on"
+    blur = st.get("blur", "on") == "on" and not power and transparency
     shadows = st.get("shadows", "on") == "on" and not power
     glass = st.get("glass", "on") == "on" and blur
-    return blur, glass, shadows, power
+    return blur, glass, shadows, power, transparency
 WALLPAPERS = HOME / ".local/share/wallpapers"
 
 TARGETS = [
@@ -150,7 +160,13 @@ def tokens(theme):
         d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
     d["sw_image"] = str(wallpaper_path(theme["name"]))
     st = read_settings()
-    blur_on, glass_on, shadows_on, _ = effective(st)
+    blur_on, glass_on, shadows_on, _, transparency = effective(st)
+    if not transparency:
+        # непрозрачный режим: фоны и терминал — полностью непрозрачные
+        d["bar_bg"] = opaque(d.get("bar_bg", "#26272bff"))
+        d["fz_bg"] = opaque(d.get("fz_bg", "#26272bff"))
+        d["mk_bg"] = opaque(d.get("mk_bg", "#2a2b2fff"))
+        d["term_opacity"] = "1.0"
     if blur_on:
         # при включённом размытии поверхности чуть прозрачнее (стекло)
         for k in ("bar_bg", "fz_bg", "mk_bg"):
@@ -208,7 +224,7 @@ def read_settings():
 
 
 def write_settings(data):
-    lines = ["# aqua · настройки: blur/glass/shadows/power = on|off (power saver гасит blur+shadows+glass); blur_passes… — параметры"]
+    lines = ["# aqua · настройки: blur/glass/shadows/transparency/power = on|off (power гасит blur+shadows+glass; transparency=off — непрозрачные фоны); blur_passes… — параметры"]
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
     write_atomic(SETTINGS, "\n".join(lines) + "\n")
@@ -232,7 +248,7 @@ def write_state(**kw):
 def effects_block(vars_):
     """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, уведомления, контрол-центр)."""
     st = read_settings()
-    blur_on, _, shadows_on, _ = effective(st)
+    blur_on, _, shadows_on, _, _ = effective(st)
     shadow = vars_.get("shadow_cool", "#00000047")
 
     def layer_shadow(ns, radius, softness, spread, y):
@@ -617,8 +633,9 @@ def main(argv):
     elif cmd == "gen-wallpaper":
         name = args[0] if args else (read_state().get("theme") or "light")
         print(gen_wallpaper(load_theme(name), force=True))
-    elif cmd in ("blur", "glass", "shadows", "power"):
-        labels = {"blur": "Blur", "glass": "Liquid glass", "shadows": "Shadows", "power": "Power saving"}
+    elif cmd in ("blur", "glass", "shadows", "power", "transparency"):
+        labels = {"blur": "Blur", "glass": "Liquid glass", "shadows": "Shadows", "power": "Power saving",
+                  "transparency": "Transparency"}
         st = read_settings()
         default = SETTINGS_DEFAULTS[cmd]
         arg = args[0] if args else "status"
@@ -661,7 +678,7 @@ def main(argv):
         if len(args) != 2:
             die("aqua setting <key> <value>  (blur_passes, blur_offset, blur_noise, blur_saturation)")
         k, v = args
-        if k not in SETTINGS_DEFAULTS or k in ("blur", "glass", "shadows", "power"):
+        if k not in SETTINGS_DEFAULTS or k in ("blur", "glass", "shadows", "power", "transparency"):
             die(f"неизвестная настройка «{k}»")
         st = read_settings()
         st[k] = v
