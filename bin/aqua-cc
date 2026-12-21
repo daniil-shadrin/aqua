@@ -1375,6 +1375,7 @@ class Indicator:
             log("hide-check pill=%s panel=%s drag=%s" % (self.pill_hover, self.panel_hover, self.interacting))
             if not self.pill_hover and not self.panel_hover and not self.interacting:
                 log("hide")
+                self._stop_overlap_watch()
                 self.panel_win.hide()
                 self._clear_hover()
                 if self.view != "main":
@@ -1413,11 +1414,13 @@ class Indicator:
             log("panel enter")
         self.panel_hover = True
         self._touch_pointer()
+        self._stop_overlap_watch()
         return False
 
     def on_panel_motion(self, w, event):
         self.panel_hover = True
         self._touch_pointer()
+        self._stop_overlap_watch()
         self._update_hover(event.x, event.y)
         return False
 
@@ -1437,17 +1440,19 @@ class Indicator:
         if not w.get_mapped():
             log(f"leave from unmapped {tag} (ignored)")
             return False
-        if w is self.panel_win and event is not None and int(event.detail) == 3 and self.panel_hover:
-            # указатель ушёл на поверхность ПОВЕРХ нашей панели (уведомление mako поверх, scale и т.п.):
-            # координаты при этом строго внутри окна панели — это не уход с панели
-            ww, hh = self.panel_win.get_size()
-            if 6 <= event.x <= ww - 7 and 6 <= event.y <= hh - 7 and time.monotonic() >= self._resize_guard:
-                log("leave -> overlay above (kept open)")
+        if w is self.panel_win and self.panel_hover:
+            detail = int(event.detail) if event is not None else -1
+            inside = False
+            if event is not None:
+                ww, hh = self.panel_win.get_size()
+                inside = 6 <= event.x <= ww - 7 and 6 <= event.y <= hh - 7
+            if (detail == 3 and inside) or time.monotonic() < self._resize_guard:
+                # detail 3 + координаты внутри окна = указатель ушёл на поверхность поверх панели
+                # (уведомление/слайдер), либо это leave от нашего же ресайза. Не закрываем сразу,
+                # но запускаем проверку: если курсор не вернулся за ~0.45 с — закрыть.
+                log("leave deferred (watch)")
                 self._overlap_watch()
                 return False
-        if w is self.panel_win and self.panel_hover and time.monotonic() < self._resize_guard:
-            log("panel leave ignored (resize guard)")
-            return False
         if tag != "panel":
             log("leave", tag)
         self.panel_hover = False
@@ -1455,24 +1460,34 @@ class Indicator:
         self.schedule_hide()
         return False
 
+    def _stop_overlap_watch(self):
+        if self._overlap_src:
+            try:
+                GLib.source_remove(self._overlap_src)
+            except Exception:
+                pass
+            self._overlap_src = 0
+
     def _overlap_watch(self):
-        """Если указатель так и не вернулся на панель (завис над уведомлением) — закрыть через ~0.7 с."""
+        """Опросить состояние: если после leave указатель так и не подал признаков жизни на панели —
+        закрыть панель (лечит «зависшую» панель при быстром уводе курсора)."""
         if self._overlap_src:
             return
 
         def check():
-            self._overlap_src = 0
             if not self.panel_win.get_visible():
+                self._overlap_src = 0
                 return False
-            if time.monotonic() - self._last_ptr_ts < 0.5:
+            if time.monotonic() - self._last_ptr_ts >= 0.35:
+                self._overlap_src = 0
+                log("watch -> hide")
+                self.panel_hover = False
+                self._clear_hover()
+                self.schedule_hide()
                 return False
-            log("overlap watch -> hide")
-            self.panel_hover = False
-            self._clear_hover()
-            self.schedule_hide()
-            return False
+            return True
 
-        self._overlap_src = GLib.timeout_add(700, check)
+        self._overlap_src = GLib.timeout_add(150, check)
 
     def on_scale_press(self, *_):
         log("scale press")
@@ -1491,6 +1506,7 @@ class Indicator:
 
     def on_pill_click(self, _w, event):
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 1:
+            self._stop_overlap_watch()
             self.panel_win.hide()
             subprocess.Popen(
                 [str(HOME / ".local/bin/toggle-theme")],
