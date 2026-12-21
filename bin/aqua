@@ -691,6 +691,10 @@ def main(argv):
             arg = "off" if st.get(cmd, default) == "on" else "on"
         if arg in ("on", "off"):
             st[cmd] = arg
+            # прозрачность и blur не связаны автоматически: при любом переключении transparency
+            # blur сбрасывается в off, чтобы при включении прозрачности blur не включался сам
+            if cmd == "transparency":
+                st["blur"] = "off"
             write_settings(st)
             apply(read_state().get("theme") or "light", notify=False)
             subprocess.run(["notify-send", "-a", "aqua", "-t", "1800",

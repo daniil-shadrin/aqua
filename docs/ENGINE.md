@@ -508,3 +508,11 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   по клику тумблера Transparency (`on_transparency_toggle`). На время анимации продлевается
   `_guard_resize`, панель не схлопывается и не закрывается.
 
+## pass 28 — blur не включается сам при включении прозрачности
+
+- `aqua transparency on|off|toggle` теперь всегда сбрасывает `blur=off` в settings.conf (при любом
+  переключении прозрачности). Скрытая строка Blur раньше хранила blur=on, и после возврата
+  прозрачности blur мгновенно включался; теперь при включении Transparency строка Blur выезжает
+  выключенной, включать её нужно вручную. Проверено: blur on → transparency off (blur=off) →
+  transparency on (blur=off, `blur {{ off }}` в niri; возврат blur on — снова blur-блок).
+
