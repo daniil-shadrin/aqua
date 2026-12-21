@@ -354,7 +354,20 @@ def bt_devices():
 
 
 def night_running():
-    return subprocess.run(["pgrep", "-x", "sunsetr"], capture_output=True).returncode == 0
+    # без форка pgrep: быстрый скан /proc по comm (сырые os-вызовы, без pathlib)
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/comm", "rb") as f:
+                    if f.read().strip() == b"sunsetr":
+                        return True
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return False
 
 
 def read_volume():
@@ -530,6 +543,11 @@ class Indicator:
         self._base_height = None
         self._last_ptr_ts = 0.0
         self._overlap_src = 0
+        self._tickn = 0
+        self._bt_cached = None
+        self._net_cached = None
+        self._vol_cached = None
+        self._night_cached = None
 
         self.build_pill()
         self.build_panel()
@@ -537,8 +555,8 @@ class Indicator:
 
         self.pill_win.show_all()
         self.panel_win.hide()
-        GLib.timeout_add(1000, self.watch)
-        GLib.timeout_add(2000, self.tick)
+        GLib.timeout_add(1500, self.watch)
+        GLib.timeout_add(2500, self.tick)
         if os.environ.get("AQUA_CC_SHOW"):
             self.show_panel()
             if os.environ.get("AQUA_CC_SHOW_VALUE"):
@@ -1018,6 +1036,11 @@ class Indicator:
         self._resize_guard = time.monotonic() + ms / 1000.0
 
     def _after(self, ms):
+        self._net_cached = None
+        self._vol_cached = None
+        self._night_cached = None
+        self._tickn = 0
+
         def cb():
             self.refresh()
             return False
@@ -1063,10 +1086,22 @@ class Indicator:
         d = {"cap": None, "status": None, "net": (True, False, "Disconnected", "offline"), "vol": 0.0, "muted": False}
         try:
             d["cap"], d["status"] = read_battery()
-            d["net"] = read_net()
-            d["vol"], d["muted"] = read_volume()
-            d["night"] = night_running()
-            d["bt_on"] = bt_powered()
+            self._tickn += 1
+            # net/volume: внешние утилиты (nmcli/wpctl) — не чаще раза в 2 тика (5 с),
+            # в видах Wi-Fi/после действий (_after сбрасывает кэш) — свежие каждый раз
+            fresh = self.view != "main" or self._tickn % 4 == 0
+            if fresh or self._net_cached is None:
+                self._net_cached = read_net()
+            d["net"] = self._net_cached
+            if fresh or self._vol_cached is None:
+                self._vol_cached = read_volume()
+            d["vol"], d["muted"] = self._vol_cached
+            if self._night_cached is None or self._tickn % 3 == 1:
+                self._night_cached = night_running()
+            d["night"] = self._night_cached
+            if self.view == "bt" or self._bt_cached is None or self._tickn % 3 == 0:
+                self._bt_cached = bt_powered()   # bluetoothctl show — не на каждом тике
+            d["bt_on"] = self._bt_cached
             d["st"] = read_settings()
             if self.view == "wifi":
                 d["radio"] = nm_radio()
@@ -1107,10 +1142,10 @@ class Indicator:
         if self._cur_bat != (cap, status):
             self._cur_bat = (cap, status)
             if cap is None:
-                self.bat_val.set_label("No battery")
+                self._set_label(self.bat_val, "No battery")
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, 0))
             else:
-                self.bat_val.set_label(f"{cap}% · {status}")
+                self._set_label(self.bat_val, f"{cap}% · {status}")
                 self.bat_icon.set_from_pixbuf(self._bat_icon(ink, cap))
 
         # сеть
@@ -1119,7 +1154,7 @@ class Indicator:
         if self._cur_wifi != key:
             self._cur_wifi = key
             _, connected, title, detail = net
-            self.wifi_val.set_label(f"{title} · {detail}" if detail else title)
+            self._set_label(self.wifi_val, f"{title} · {detail}" if detail else title)
             self.wifi_icon.set_from_pixbuf(self.icons["wifi_on" if connected else "wifi_off"])
 
         # громкость
@@ -1130,7 +1165,7 @@ class Indicator:
             if int(round(self.scale.get_value())) != pct:
                 self.scale.set_value(pct)
             self.updating = False
-            self.vol_val.set_label(f"{pct}%")
+            self._set_label(self.vol_val, f"{pct}%")
             self._set_vol_icon(pct, self.vol_muted)
 
         # кнопки
@@ -1168,6 +1203,9 @@ class Indicator:
         states = {"night": bool(night_on), "power": st.get("power", "off") == "on", "bt": bool(bt_on)}
         for bid, b in self.buttons.items():
             active = states.get(bid, False)
+            if b.get("active") == active:
+                continue
+            b["active"] = active
             ctx = b["box"].get_style_context()
             if active:
                 ctx.add_class("active")
@@ -1184,6 +1222,10 @@ class Indicator:
             cache[key] = svg_pixbuf(icon_battery(ink, key / 100.0))
         return cache[key]
 
+    def _set_label(self, widget, text):
+        if widget.get_label() != text:
+            widget.set_label(text)
+
     def _set_vol_icon(self, pct, muted=None):
         if muted is None:
             muted = pct == 0
@@ -1194,7 +1236,7 @@ class Indicator:
 
     def on_volume_changed(self, scale):
         pct = int(round(scale.get_value()))
-        self.vol_val.set_label(f"{pct}%")
+        self._set_label(self.vol_val, f"{pct}%")
         self._set_vol_icon(pct, muted=pct == 0)
         if self.updating:
             return
@@ -1209,6 +1251,7 @@ class Indicator:
         if v is None:
             return False
         set_volume(v)
+        self._vol_cached = None
         if v > 0:
             self.vol_muted = False
         return False
@@ -1349,6 +1392,11 @@ class Indicator:
     # --- hover / click (single input window) --------------------------------
     def show_panel(self):
         log("show_panel")
+        # при открытии — свежие данные (nmcli/wpctl), дальше в главном виде опрос реже (экономия CPU)
+        self._net_cached = None
+        self._vol_cached = None
+        self._night_cached = None
+        self._tickn = 0
         self.refresh()
         # у видов нет собственных GdkWindow, поэтому показываем только окно панели
         self.panel_win.show()
