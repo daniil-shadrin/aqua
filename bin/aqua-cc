@@ -289,6 +289,17 @@ def icon_cpu(c):
     )
 
 
+def icon_sun(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round">'
+        '<circle cx="12" cy="12" r="4"/>'
+        '<line x1="12" y1="3" x2="12" y2="5.6"/><line x1="12" y1="18.4" x2="12" y2="21"/>'
+        '<line x1="3" y1="12" x2="5.6" y2="12"/><line x1="18.4" y1="12" x2="21" y2="12"/>'
+        '<line x1="5.6" y1="5.6" x2="7.4" y2="7.4"/><line x1="16.6" y1="16.6" x2="18.4" y2="18.4"/>'
+        '<line x1="5.6" y1="18.4" x2="7.4" y2="16.6"/><line x1="16.6" y1="7.4" x2="18.4" y2="5.6"/></g>'
+    )
+
+
 def icon_power(c):
     return _svg(
         f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round">'
@@ -343,6 +354,39 @@ def read_battery():
                 continue
         _BAT["health_done"] = True
     return cap, status, _BAT["health"]
+
+
+_BL = {"dir": None, "checked": False}
+
+
+def read_brightness():
+    """Яркость экрана в % из /sys/class/backlight/* (каталог ищется один раз)."""
+    if not _BL["checked"]:
+        _BL["checked"] = True
+        try:
+            for d in sorted(Path("/sys/class/backlight").iterdir()):
+                if (d / "brightness").exists():
+                    _BL["dir"] = d
+                    break
+        except OSError:
+            pass
+    d = _BL["dir"]
+    if d is None:
+        return None
+    try:
+        cur = int((d / "brightness").read_text())
+        mx = int((d / "max_brightness").read_text())
+        if mx <= 0:
+            return None
+        return round(cur * 100.0 / mx)
+    except (OSError, ValueError):
+        return None
+
+
+def set_brightness(pct):
+    pct = max(0, min(100, int(round(pct))))
+    subprocess.Popen(["brightnessctl", "set", f"{pct}%"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 _CPU = {"last": None, "ts": 0.0}
@@ -690,6 +734,8 @@ class Indicator:
         self._settings_src = 0     # анимация выезда/сворачивания списка настроек
         self.settings_open = False # логическое состояние (список открыт/открывается)
         self._mic_ok_prev = None   # для форс-переукладки ползунка при появлении источника
+        self._bri_ok_prev = None   # есть ли подсветка (иначе блок Brightness скрыт)
+        self._cur_bri_txt = None
         self._tr_eff = None        # действующая прозрачность (для синка строки Blur)
         self._cur_bat = None
         self._cur_wifi = None
@@ -760,6 +806,7 @@ class Indicator:
             "vol_mute": svg_pixbuf(icon_volume(sub, 0.0, muted=True)),   # приглушённая — mute
             "vol_low": svg_pixbuf(icon_volume(ink, 0.3)),
             "vol_high": svg_pixbuf(icon_volume(ink, 0.8)),
+            "bri": svg_pixbuf(icon_sun(ink)),
             "mic_on": svg_pixbuf(icon_mic(ink)),
             "mic_mute": svg_pixbuf(icon_mic(sub, muted=True)),           # приглушённая — mute
             "chev_right": svg_pixbuf(icon_chevron(sub, False)),
@@ -775,6 +822,7 @@ class Indicator:
         self._mic_cat = None
         self._cur_bat = None
         self._cur_cpu = None
+        self._cur_bri_txt = None
         self._cur_wifi = None
         self._cur_nets = None
         self._cur_bt = None
@@ -1045,6 +1093,7 @@ class Indicator:
         status_tile.pack_start(self.wifi_row, False, False, 0)
         status_tile.pack_start(self.bat_row, False, False, 0)
         status_tile.pack_start(self.cpu_row, False, False, 0)
+        status_tile.pack_start(self._build_brightness_block(), False, False, 0)
         self.add_hit(self.wifi_row, on_click=lambda b: self.on_wifi_row_click(b), hover=False, cursor=True)
 
         vol_tile = self.build_volume_tile()
@@ -1069,6 +1118,30 @@ class Indicator:
         v.pack_start(self.buttons_group, False, False, 0)
         v.pack_start(self.build_settings(), False, False, 0)
         return v
+
+    def _build_brightness_block(self):
+        grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        head = Gtk.Box(spacing=8)
+        tl = Gtk.Label(label="Brightness")
+        tl.get_style_context().add_class("vol-lbl")
+        tl.set_xalign(0)
+        tl.set_hexpand(True)
+        self.bri_val = Gtk.Label(label="…")
+        self.bri_val.get_style_context().add_class("vol-num")
+        self.bri_val.set_xalign(1)
+        head.pack_start(tl, True, True, 0)
+        head.pack_end(self.bri_val, False, False, 0)
+        row = Gtk.Box(spacing=14)
+        self.bri_icon = Gtk.Image()
+        self.bri_icon.set_valign(Gtk.Align.CENTER)
+        fx = self._make_slider("bri")
+        row.pack_start(self.bri_icon, False, False, 0)
+        row.pack_start(fx, True, True, 0)
+        grp.pack_start(head, False, False, 0)
+        grp.pack_start(row, False, False, 0)
+        self.sliders["bri"]["group"] = grp
+        self.bri_grp = grp
+        return grp
 
     def build_volume_tile(self):
         vol_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1109,7 +1182,7 @@ class Indicator:
 
     def _make_slider(self, key):
         """Ползунок — составной из CSS-боксов на Gtk.Fixed (без дочерних GdkWindow и Cairo)."""
-        target = SOURCE if key == "mic" else SINK
+        target = SOURCE if key == "mic" else (None if key == "bri" else SINK)
         fx = Gtk.Fixed()
         fx.set_size_request(206, 20)
         fx.set_hexpand(True)
@@ -1626,12 +1699,13 @@ class Indicator:
         return False
 
     def _gather(self):
-        d = {"cap": None, "status": None, "health": None, "cpu": None,
+        d = {"cap": None, "status": None, "health": None, "cpu": None, "bri": None,
              "net": (True, False, "Disconnected", "offline"),
              "vol": 0.0, "muted": False, "mic_vol": 0.0, "mic_muted": False, "mic_ok": False}
         try:
             d["cap"], d["status"], d["health"] = read_battery()
             d["cpu"] = read_cpu()
+            d["bri"] = read_brightness()
             tn = self._tickn = self._tickn + 1
             view = self.view
             # сеть: nmcli только в main/wifi; в bt/power показывается кэш (в них сеть не видна)
@@ -1724,6 +1798,29 @@ class Indicator:
             self._set_label(self.cpu_val, cpu_txt)
             if self.icons.get("cpu") is not None:
                 self.cpu_icon.set_from_pixbuf(self.icons["cpu"])
+
+        # яркость
+        bri = d.get("bri")
+        bri_ok = bri is not None
+        if bri_ok != self._bri_ok_prev:
+            self._bri_ok_prev = bri_ok
+            self.bri_grp.set_visible(bri_ok)
+            if bri_ok:
+                bs0 = self.sliders["bri"]
+                bs0["lay"] = None
+                bs0["w"] = 0
+                bs0["kx"] = -1
+                GLib.idle_add(self._slider_sync_idle)
+        if bri_ok:
+            bs = self.sliders["bri"]
+            if not (self.interacting and self._drag_key == "bri"):
+                bp = round(bri)
+                if abs(bs["val"] - bp) >= 0.5:
+                    bs["val"] = float(bp)
+            else:
+                bp = round(bs["val"])
+            self._show_brightness(bp)
+            self._slider_sync("bri")
 
         # сеть
         net = d.get("net") or (True, False, "Disconnected", "offline")
@@ -1859,6 +1956,16 @@ class Indicator:
         else:
             self._set_vol_icon(pct, muted)
 
+    def _show_brightness(self, pct):
+        txt = f"{pct}%"
+        if self._cur_bri_txt == txt:
+            return
+        self._cur_bri_txt = txt
+        self._set_label(self.bri_val, txt)
+        ic = self.icons.get("bri")
+        if ic is not None:
+            self.bri_icon.set_from_pixbuf(ic)
+
     def _muted_state(self, key):
         return self.mic_muted if key == "mic" else self.vol_muted
 
@@ -1914,7 +2021,10 @@ class Indicator:
         s["val"] = val
         self._slider_sync(key)
         pct = int(round(val))
-        self._show_volume(key, pct, pct == 0)
+        if key == "bri":
+            self._show_brightness(pct)
+        else:
+            self._show_volume(key, pct, pct == 0)
         s["pending"] = pct / 100.0
         if not s["timer"]:
             s["timer"] = GLib.timeout_add(45, lambda k=key: self._flush_volume(k))
@@ -1925,6 +2035,10 @@ class Indicator:
         v = s["pending"]
         s["pending"] = None
         if v is None:
+            return False
+        if key == "bri":
+            set_brightness(v * 100)
+            self._show_brightness(int(round(s["val"])))
             return False
         set_volume(v, s["target"])
         self._vol_cached = None

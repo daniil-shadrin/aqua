@@ -881,3 +881,17 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   назад), периодический refresh при открытой панели (CPU 4% → 13% под двумя `yes`, затем обратно);
   статическая проверка — мёртвого кода/импортов/атрибутов нет; stderr пуст.
 
+## pass 54 — ползунок яркости под CPU
+
+- В статус-плитке после строки CPU добавлен блок **Brightness**: подпись + процент и ползунок
+  (иконка-солнце `icon_sun`, тот же составной слайдер `.strack/.shigh/.sknob`, что у громкости).
+- Чтение: `read_brightness()` — `% = brightness / max_brightness` из `/sys/class/backlight/*`
+  (каталог ищется один раз, `_BL`; в sysfs `amdgpu_bl1`). Каждый тик, дёшево (два tiny-файла);
+  при отсутствии подсветки блок скрывается (`_bri_ok_prev`).
+- Запись: `set_brightness()` → `brightnessctl set N%` (Popen без ожидания); при перетаскивании —
+  тот же throttle 45 мс через `_flush_volume("bri")`; значение и кнопка/лейбл обновляются в
+  `_slider_from_ptr` / `_apply_data` (кэш текста `_cur_bri_txt`, иконка из `icons["bri"]`).
+- Проверено: в панели `Brightness 100%`, клик по дорожке в середину → `brightnessctl` 49 % (sysfs
+  32112/65535), лог `slider press bri` / `slider release`; возврат `brightnessctl set 100%` — лейбл
+  обновляется периодическим refresh; stderr пуст.
+
