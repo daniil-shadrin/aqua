@@ -23,11 +23,8 @@ Usage:
 шаблоны — ~/.config/aqua/templates/* ({{key}}).
 Все конфиги в ~/.config, которые пишет движок, генерируемые.
 """
-import hashlib
-import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -331,6 +328,7 @@ def write_settings(data):
 
 # ------------------------------------------------------------------- state ---
 def read_state():
+    import json
     try:
         return json.loads(STATE.read_text())
     except Exception:
@@ -338,6 +336,7 @@ def read_state():
 
 
 def write_state(**kw):
+    import json
     s = read_state()
     s.update(kw)
     write_atomic(STATE, json.dumps(s, ensure_ascii=False, indent=2) + "\n")
@@ -466,6 +465,7 @@ def wallpaper_path(theme_name):
 
 
 def wall_sig(theme):
+    import hashlib
     keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_ribbons", "wall_blur", "wall_grain", "wall_seed")
     return hashlib.sha1("|".join(theme.get(k, "") for k in keys).encode()).hexdigest()[:16]
 
@@ -562,6 +562,7 @@ def gen_wallpaper(theme, force=False):
 
 
 def wallpaper_daemon():
+    import shutil
     for name in ("awww", "swww"):
         if shutil.which(name):
             return name
@@ -785,6 +786,7 @@ def main(argv):
         else:
             die("использование: aqua accent #RRGGBB | auto | status")
     elif cmd == "night":
+        import shutil
         arg = args[0] if args else "status"
         b = shutil.which("sunsetr") or next((c for c in (str(HOME / ".cargo/bin/sunsetr"), str(HOME / ".local/bin/sunsetr")) if Path(c).exists()), None)
         if not b:

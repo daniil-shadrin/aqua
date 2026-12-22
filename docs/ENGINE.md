@@ -895,3 +895,15 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   32112/65535), лог `slider press bri` / `slider release`; возврат `brightnessctl set 100%` — лейбл
   обновляется периодическим refresh; stderr пуст.
 
+## pass 55 — лёгкий старт движка и уборка
+
+- `bin/aqua`: тяжёлые модули `json`, `hashlib`, `shutil` импортируются лениво — только в функциях, где
+  нужны (`read_state`/`write_state`, `wall_sig`, `wallpaper_daemon`, ветка `night`). Старт CLI:
+  `aqua blur status` 93 → 78 мс, `aqua apply dark` 105 → 98 мс (замер min из 4).
+- Проверено: `aqua current/list/night status/blur status/setting blur_passes 3` — rc=0; `apply dark`
+  ок; `niri validate` — valid; waybar CSS — 0 ошибок; state.json валиден, тема dark.
+- Уборка: удалены временные артефакты тестов (`/tmp/*.bak`, тест-скрипты, логи), из скретча удалено
+  303 тестовых изображения (~188 МБ), старая копия `aqua-cc-v3.py`, `__pycache__`; в
+  `~/.config/aqua` и репозитории лишних файлов нет. Апплет: простой 0.00–0.10% ядра, панель открыта
+  ~0.20–0.30%, RSS ~83 МБ.
+
