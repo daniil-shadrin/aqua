@@ -185,6 +185,67 @@ def mix(a, b, t):
     return rgb2hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
 
 
+def _hsl_hex(h, s, l):
+    import colorsys
+    r, g, b = colorsys.hls_to_rgb((h % 360) / 360.0, max(0.0, min(1.0, l)), max(0.0, min(1.0, s)))
+    return "#%02X%02X%02X" % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def _derive_wall_tokens(d, acc):
+    """Палитра обоев из акцентного цвета: геометрия/стиль/сила лент сохраняются, меняются цвета.
+    Светлая тема — пастельный градиент и ленты вокруг оттенка акцента; тёмная — глубокий фон
+    и насыщенные ленты с тем же шагом оттенков."""
+    import colorsys
+    r, g, b = hex2rgb(acc)
+    h = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)[0] * 360.0
+    dark = d.get("name") == "dark"
+
+    spec = d.get("wall_stops") or ""
+    if spec:
+        items = [it.split(":")[0] for it in spec.split(",") if ":" in it]
+        n = len(items)
+        cols = []
+        for i, pos in enumerate(items):
+            t = 0.0 if n == 1 else i / (n - 1)
+            if dark:
+                cols.append(f"{pos}:{_hsl_hex(h + 4.0 * t, 0.55, 0.055 + 0.055 * t)}")
+            else:
+                cols.append(f"{pos}:{_hsl_hex(h + 6.0 * t, 0.36, 0.955 - 0.060 * t)}")
+        d["wall_stops"] = ",".join(cols)
+
+    for k in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
+        gspec = d.get(k) or ""
+        parts = gspec.split(",")
+        if len(parts) >= 6:
+            col = (_hsl_hex(h + 8.0, 0.55, 0.30) if dark
+                   else _hsl_hex(h + 8.0, 0.30, 0.985))
+            d[k] = ",".join(parts[:5]) + "," + col
+
+    rspec = d.get("wall_ribbons") or ""
+    if rspec:
+        offsets = (0.0, 34.0, 84.0, 138.0, 174.0)
+        specs = [x for x in rspec.split(";") if x]
+        n = len(specs)
+        out = []
+        for i, sp in enumerate(specs):
+            parts = sp.split(",")
+            if len(parts) < 7:
+                out.append(sp)
+                continue
+            off = offsets[i] if i < len(offsets) else 174.0 * i / max(1, n - 1)
+            if dark:
+                col = _hsl_hex(h + off, 0.72 if i < 3 else 0.62, min(0.66, 0.53 + 0.035 * i))
+            else:
+                col = _hsl_hex(h + off, 0.88, 0.77)
+            out.append(",".join(parts[:6]) + "," + col)
+        d["wall_ribbons"] = ";".join(out)
+
+    if dark:
+        d["niri_bg"] = _hsl_hex(h, 0.45, 0.045)
+    else:
+        d["niri_bg"] = _hsl_hex(h, 0.32, 0.925)
+
+
 def tokens(theme):
     d = dict(theme)
     bg = d.get("term_bg", "#000000")
@@ -239,6 +300,8 @@ def tokens(theme):
                 v = follow(d[k])
                 if v:
                     d[k] = v
+    acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else theme.get("accent", "#0A84FF")
+    _derive_wall_tokens(d, acc_eff)
     blur_on, glass_on, shadows_on, _, transparency = effective(st)
     if not transparency:
         # непрозрачный режим: фоны и терминал — полностью непрозрачные
@@ -549,18 +612,17 @@ def gen_wallpaper(theme, force=False):
             base = base * (1 - mask[..., None]) + np.array(col, dtype=float) * mask[..., None]
 
     blur = float(theme.get("wall_blur", "0"))
-    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
     if blur > 0 and seamless:
-        # бесшовный блюр: тайлим 3×3, блюрим и берём центр (иначе край кадра размывается
-        # с отражением границы и верх/низ перестают совпадать)
-        big = Image.new("RGB", (W * 3, H * 3))
-        for iy in range(3):
-            for ix in range(3):
-                big.paste(img, (ix * W, iy * H))
-        big = big.filter(ImageFilter.GaussianBlur(blur))
-        img = big.crop((W, H, W * 2, H * 2))
-    elif blur > 0:
-        img = img.filter(ImageFilter.GaussianBlur(blur))
+        # бесшовный блюр: оборачиваем края (wrap) с полем pad ≥ 3·blur, блюрим и берём центр —
+        # результат как у тайла 3×3, но обрабатывается в ~7 раз меньше пикселей
+        pad = int(blur * 3) + 4
+        padded = np.pad(base, ((pad, pad), (pad, pad), (0, 0)), mode="wrap")
+        img = Image.fromarray(np.clip(padded, 0, 255).astype(np.uint8))
+        img = img.filter(ImageFilter.GaussianBlur(blur)).crop((pad, pad, pad + W, pad + H))
+    else:
+        img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+        if blur > 0:
+            img = img.filter(ImageFilter.GaussianBlur(blur))
 
     grain = float(theme.get("wall_grain", "0"))
     seed = int(theme.get("wall_seed", "42"))
@@ -709,9 +771,13 @@ def apply(name, wallpaper=True, notify=True):
     set_desktop_scheme(theme["name"] == "dark")
 
     if wallpaper:
-        path = gen_wallpaper(theme)
-        if read_state().get("wallpaper") != str(path) or not Path(path).exists():
+        path = gen_wallpaper(vars_)
+        wsig = wall_sig(vars_)
+        st_now = read_state()
+        if (st_now.get("wallpaper") != str(path) or st_now.get("wallpaper_sig") != wsig
+                or not Path(path).exists()):
             set_wallpaper(path)
+            write_state(wallpaper=str(path), wallpaper_sig=wsig)
             changed = True
 
     if changed:
@@ -789,7 +855,7 @@ def main(argv):
         print("reloaded")
     elif cmd == "gen-wallpaper":
         name = args[0] if args else (read_state().get("theme") or "light")
-        print(gen_wallpaper(load_theme(name), force=True))
+        print(gen_wallpaper(tokens(load_theme(name)), force=True))
     elif cmd in ("blur", "glass", "shadows", "power", "transparency"):
         labels = {"blur": "Blur", "glass": "Glass", "shadows": "Shadows", "power": "Power saving",
                   "transparency": "Transparency"}
