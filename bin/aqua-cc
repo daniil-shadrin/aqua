@@ -150,6 +150,22 @@ def hexrgb(hexstr):
     return "#" + h[:6]
 
 
+def contrast_text(hexstr, dark="#1D1E20"):
+    """Цвет текста поверх hexstr с максимальным контрастом (WCAG): белый или тёмный."""
+    def _lum(hx):
+        hx = hexrgb(hx).lstrip("#")
+        def lin(v):
+            c = v / 255.0
+            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        r, g, b = (int(hx[i:i + 2], 16) for i in (0, 2, 4))
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    L = _lum(hexstr)
+    Ld = _lum(dark)
+    white_contrast = 1.05 / (L + 0.05)
+    dark_contrast = (L + 0.05) / (Ld + 0.05)
+    return "#FFFFFF" if white_contrast >= dark_contrast else dark
+
+
 # ------------------------------------------------------------------- icons ---
 def _svg(body, size=20, vb="0 0 24 24"):
     return (
@@ -668,6 +684,7 @@ def build_css(t, st):
     cap_bg = "rgba(255,255,255,0.08)" if dark else "rgba(255,255,255,0.80)"
     cap_hover = "rgba(255,255,255,0.15)" if dark else "rgba(255,255,255,1.0)"
     panel_rad = str(t.get("niri_radius", "16")).rstrip("px") + "px"
+    today_fg = contrast_text(acc)
     return f"""
 window {{ background: transparent; }}
 .pill {{ border-radius: 999px; background: {dot_bg}; transition: background 140ms ease; }}
@@ -713,7 +730,7 @@ entry selection {{ background: {acc}; color: #ffffff; }}
             transition: background 120ms ease, color 120ms ease; }}
 .cal-day.other {{ color: {rgba(ink, 0.28)}; }}
 .cal-day.hover {{ background: {rgba(ink, 0.08)}; }}
-.cal-day.today {{ background: {acc}; color: #ffffff; font-weight: 700; border-radius: 999px; }}
+.cal-day.today {{ background: {acc}; color: {today_fg}; font-weight: 700; border-radius: 999px; }}
 .cal-info {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .netrow {{ border-radius: 10px; padding: 6px 8px; transition: background 140ms ease; }}
 .netrow.hover {{ background: {hover_bg}; }}
