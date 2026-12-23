@@ -390,6 +390,7 @@ def effects_block(vars_):
             layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
             layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
             layer_shadow("^aqua-cc$", "26", 40, 8, 14),
+            layer_shadow("^aqua-clock-pop$", "26", 40, 8, 14),
         ]
     base = "\n\n".join(base_parts)
     if not blur_on:
@@ -417,6 +418,8 @@ def effects_block(vars_):
 {blur_rule('^launcher$')}
 
 {blur_rule('^aqua-cc$')}
+
+{blur_rule('^aqua-clock-pop$')}
 
 window-rule {{
     match app-id="^Alacritty$"

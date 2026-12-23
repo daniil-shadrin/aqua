@@ -23,6 +23,8 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
   кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Shadows, Accent.
+- **Окно часов**: наведение на часы в центре бара — окно с текущим временем и датой, календарём
+  месяца и списком активных (непрочитанных) уведомлений mako.
 - **Команды**: `aqua blur|shadows|transparency|glass|power|night on|off|toggle|status`,
   `aqua accent #RRGGBB|auto|status`, `aqua setting blur_passes|blur_offset|blur_noise|blur_saturation N`.
 
