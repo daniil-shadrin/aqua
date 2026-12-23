@@ -666,7 +666,6 @@ def build_css(t, st):
         hover_bg = "rgba(255,255,255,0.11)" if dark else "rgba(255,255,255,0.9)"
     cap_bg = "rgba(255,255,255,0.08)" if dark else "rgba(255,255,255,0.80)"
     cap_hover = "rgba(255,255,255,0.15)" if dark else "rgba(255,255,255,1.0)"
-    knob_shadow = "0 1px 2px rgba(0,0,0,0.25)"
     return f"""
 window {{ background: transparent; }}
 .pill {{ border-radius: 999px; background: {dot_bg}; transition: background 140ms ease; }}
@@ -722,7 +721,7 @@ entry selection {{ background: {acc}; color: #ffffff; }}
         transition: background 140ms ease; }}
 .tgl.on {{ background: {acc}; }}
 .tgl-knob {{ min-width: 14px; min-height: 14px; border-radius: 999px; background: #ffffff;
-             margin: 2px; box-shadow: {knob_shadow}; transition: margin 120ms ease; }}
+             margin: 2px; transition: margin 120ms ease; }}
 """
 
 
@@ -1229,22 +1228,14 @@ class Indicator:
         return False
 
     def _cal_clip_pass(self):
-        """Прозрачность для ввода у GdkWindow-клипа календаря (иначе он перехватывает курсор)."""
-        def walk(w):
-            try:
-                gw = w.get_window()
-                if gw is not None:
-                    self._pt_walk(gw)
-            except Exception:
-                pass
-            try:
-                kids = w.get_children() or []
-            except Exception:
-                kids = []
-            for c in kids:
-                walk(c)
+        """Прозрачность для ввода у GdkWindow-клипа календаря (иначе он перехватывает курсор).
+        Важно: не трогаем окно попапа и его потомков-без-окон (get_window() у них возвращает
+        окно попапа — pass_through на нём отключил бы ввод вообще)."""
         try:
-            walk(self._cal_clip)
+            gw = self._cal_clip.get_window()
+            pop_gw = self._clk_pop_win.get_window()
+            if gw is not None and gw is not pop_gw:
+                self._pt_walk(gw)
         except Exception:
             pass
         return False
