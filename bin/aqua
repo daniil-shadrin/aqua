@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""aqua — desktop theme engine (Arch + niri + waybar + fuzzel + mako).
+"""aqua — desktop theme engine (Arch + niri + waybar + fuzzel + aqua-notify).
 
 Usage:
   aqua apply <theme>          применить тему (light / dark)
@@ -86,7 +86,6 @@ TARGETS = [
     ("waybar.jsonc", HOME / ".config/waybar/config.jsonc"),
     ("waybar.css", HOME / ".config/waybar/style.css"),
     ("fuzzel.ini", HOME / ".config/fuzzel/fuzzel.ini"),
-    ("mako.conf", HOME / ".config/mako/config"),
     ("alacritty.toml.tmpl", HOME / ".config/alacritty/themes/aqua.toml"),
     ("gtk.css", HOME / ".config/gtk-3.0/gtk.css"),
     ("swaylock.conf", HOME / ".config/swaylock/config"),
@@ -183,6 +182,43 @@ def mix(a, b, t):
     ra, ga, ba = hex2rgb(a)
     rb, gb, bb = hex2rgb(b)
     return rgb2hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
+
+
+def _rel_lum(hexstr):
+    def lin(v):
+        c = v / 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = hex2rgb(hexstr)
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def _contrast_ratio(a, b):
+    la, lb = _rel_lum(a), _rel_lum(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def contrast_hex(bg, dark="#1D1E20", light="#FFFFFF"):
+    """Белый или тёмный текст — что контрастнее на фоне bg (WCAG)."""
+    L = _rel_lum(bg)
+    white_ratio = 1.05 / (L + 0.05)
+    dark_ratio = (L + 0.05) / (_rel_lum(dark) + 0.05)
+    return light if white_ratio >= dark_ratio else dark
+
+
+def ensure_contrast(fg, bg, min_ratio=3.5):
+    """Подмешать fg к белому/тёмному, пока контраст с bg не станет >= min_ratio."""
+    if _contrast_ratio(fg, bg) >= min_ratio:
+        return rgb2hex(hex2rgb(fg))
+    target = "#FFFFFF" if _rel_lum(bg) < 0.5 else "#1D1E20"
+    lo, hi = 0.0, 1.0
+    for _ in range(24):
+        mid = (lo + hi) / 2
+        if _contrast_ratio(mix(fg, target, mid), bg) >= min_ratio:
+            hi = mid
+        else:
+            lo = mid
+    return mix(fg, target, hi)
 
 
 def _shift_hex(col, delta, achromatic=False):
@@ -303,8 +339,8 @@ def tokens(theme):
             # не раскладывается в миксацию — приглушённый вариант (границы)
             return mix(acc, theme.get("surface", "#26272B"), 0.32) + suf
 
-        for k in ("accent_soft", "ws_active_bg", "border_active", "fz_prompt_color",
-                  "fz_selection_match", "mk_progress", "gtk_accent_bg", "gtk_accent",
+        for k in ("accent_soft", "border_active",
+                  "gtk_accent_bg", "gtk_accent",
                   "sw_ring_clear", "sw_key_hl", "niri_border_active", "niri_tab_active",
                   "term_cursor", "term_selection"):
             if k in d:
@@ -313,6 +349,18 @@ def tokens(theme):
                     d[k] = v
     acc_default = theme.get("accent", "#0A84FF")
     acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else acc_default
+
+    # Активный воркспейс и выбор в fuzzel — акцентный цвет, текст/подсветка контрастные.
+    sel_fg = contrast_hex(acc_eff)
+    d["ws_active_bg"] = acc_eff
+    d["ws_active_color"] = sel_fg
+    d["fz_selection"] = acc_eff + "ff"
+    d["fz_selection_text"] = sel_fg + "ff"
+    d["fz_selection_match"] = sel_fg + "ff"
+    fz_fg = ensure_contrast(acc_eff, d.get("fz_bg", "#26272bff"), 3.5)
+    d["fz_prompt_color"] = fz_fg + "ff"
+    d["fz_match"] = fz_fg + "ff"
+
     _derive_wall_tokens(d, acc_eff, acc_default)
     blur_on, glass_on, shadows_on, _, transparency = effective(st)
     if not transparency:
@@ -431,7 +479,7 @@ def write_state(**kw):
 # -------------------------------------------------------------------- niri ---
 def effects_block(vars_):
     """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, контрол-центр).
-    Уведомления (mako) намеренно без backdrop-blur: его прямоугольник просвечивал бы в зазорах
+    Уведомления (aqua-notify) намеренно без backdrop-blur: его прямоугольник просвечивал бы в зазорах
     и скруглениях между карточками; тени/скругление для них остаются."""
     st = read_settings()
     blur_on, _, shadows_on, _, _ = effective(st)
@@ -463,7 +511,7 @@ def effects_block(vars_):
     if shadows_on:
         base_parts += [
             layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
-            layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
+            layer_shadow("^aqua-notify$", vars_.get("mk_radius", "20"), 26, 6, 12),
             layer_shadow("^aqua-cc$", vars_.get("niri_radius", "16"), 40, 8, 14),
             layer_shadow("^aqua-clock-pop$", vars_.get("niri_radius", "16"), 40, 8, 14),
         ]
@@ -742,7 +790,6 @@ def save_settings(changes, notify_text=None, niri_only=False):
 def reload_apps(notify=True):
     if subprocess.run(["pkill", "-USR2", "-x", "waybar"], capture_output=True).returncode != 0:
         subprocess.run(["niri", "msg", "action", "spawn", "--", "waybar"], capture_output=True)
-    subprocess.run(["makoctl", "reload"], capture_output=True)
     if notify:
         send_notify("Theme reloaded", 2500, "aqua")
 
@@ -795,7 +842,7 @@ def apply(name, wallpaper=True, notify=True):
     if changed:
         reload_apps(notify=notify)
     elif niri_changed and notify:
-        # niri сам перечитывает config.kdl — перезапуск waybar/mako не нужен
+        # niri сам перечитывает config.kdl — перезапуск waybar не нужен
         send_notify("Theme reloaded", 2500, "aqua")
     ensure_cc()
     return theme

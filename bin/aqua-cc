@@ -613,6 +613,22 @@ def night_running():
     return False
 
 
+# --- motion: единый стиль анимаций ---
+FRAME_MS = 16          # шаг кадров Python-анимаций (≈60 fps)
+CSS_MS = 120           # микро-анимации CSS: hover / цвет / фон / границы / тумблер
+SURFACE_STEPS = 10     # плавное появление/скрытие и раскрытие блоков: 10×16 = 160 мс
+HOVER_HIDE_MS = 220    # задержка скрытия поповеров после ухода курсора
+
+
+def ease_open(t):
+    """Плавное появление: ease-out квадратичный (мягче кубического, без рывка на старте)."""
+    return 1.0 - (1.0 - t) ** 2
+
+
+def ease_close(t):
+    """Плавное скрытие: ease-in квадратичный."""
+    return t ** 2
+
 SINK = "@DEFAULT_AUDIO_SINK@"
 SOURCE = "@DEFAULT_AUDIO_SOURCE@"
 
@@ -687,7 +703,7 @@ def build_css(t, st):
     today_fg = contrast_text(acc)
     return f"""
 window {{ background: transparent; }}
-.pill {{ border-radius: 999px; background: {dot_bg}; transition: background 140ms ease; }}
+.pill {{ border-radius: 999px; background: {dot_bg}; transition: background {CSS_MS}ms ease-out; }}
 .pill.hover {{ background: {acc}; }}
 .panel {{ background: {rgba(bg)}; border: 2px solid {border}; border-radius: {panel_rad}; padding: 12px;
           box-shadow: inset 0 1px 0 {rim}; }}
@@ -700,50 +716,50 @@ scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none
 .hint {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 entry {{ background: {tile_bg}; color: {ink}; border-radius: 8px; padding: 2px 6px; font-size: 11px;
          font-weight: 600; min-height: 20px; border: 2px solid transparent;
-         transition: background 140ms ease, border-color 140ms ease; }}
+         transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
 entry:focus {{ border-color: {acc}; background: {hover_bg}; }}
 entry selection {{ background: {acc}; color: #ffffff; }}
 .strack {{ background: {track}; border-radius: 4px; }}
 .shigh {{ background: {acc}; border-radius: 4px; }}
 .btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px;
-        transition: background 140ms ease; }}
+        transition: background {CSS_MS}ms ease-out; }}
 .btn.hover {{ background: {hover_bg}; }}
 .btn.active {{ background: {acc}; }}
-.lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; transition: color 140ms ease; }}
+.lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; transition: color {CSS_MS}ms ease-out; }}
 .btn.active .lbl {{ color: #ffffff; }}
-.gear {{ border-radius: 12px; padding: 8px 10px; transition: background 140ms ease; }}
+.gear {{ border-radius: 12px; padding: 8px 10px; transition: background {CSS_MS}ms ease-out; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
 .capsule {{ background: {cap_bg}; border: 2px solid {rgba(ink, 0.10)}; border-radius: 12px;
-            padding: 8px 12px; transition: background 140ms ease, border-color 140ms ease; }}
+            padding: 8px 12px; transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
 .capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.45)}; }}
 .clk-time {{ color: {ink}; font-size: 26px; font-weight: 700; }}
 .clk-date {{ color: {sub}; font-size: 11.5px; font-weight: 500; }}
 .hdiv {{ background: {rgba(ink, 0.08)}; min-height: 1px; }}
 .cal-title {{ color: {ink}; font-size: 12.5px; font-weight: 600; }}
 .cal-nav {{ color: {sub}; font-size: 16px; font-weight: 600; padding: 0 8px; border-radius: 8px;
-            transition: background 120ms ease, color 120ms ease; }}
+            transition: background {CSS_MS}ms ease-out, color {CSS_MS}ms ease-out; }}
 .cal-nav.hover {{ background: {hover_bg}; color: {ink}; }}
 .cal-wd {{ color: {sub}; font-size: 10px; font-weight: 600; }}
 .cal-day {{ color: {ink}; font-size: 12px; font-weight: 500; border-radius: 999px;
-            transition: background 120ms ease, color 120ms ease; }}
+            transition: background {CSS_MS}ms ease-out, color {CSS_MS}ms ease-out; }}
 .cal-day.other {{ color: {rgba(ink, 0.28)}; }}
 .cal-day.hover {{ background: {rgba(ink, 0.08)}; }}
 .cal-day.today {{ background: {acc}; color: {today_fg}; font-weight: 700; border-radius: 999px; }}
 .cal-info {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
-.netrow {{ border-radius: 10px; padding: 6px 8px; transition: background 140ms ease; }}
+.netrow {{ border-radius: 10px; padding: 6px 8px; transition: background {CSS_MS}ms ease-out; }}
 .netrow.hover {{ background: {hover_bg}; }}
-.netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color 140ms ease; }}
+.netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color {CSS_MS}ms ease-out; }}
 .netrow.active .title {{ color: {acc}; }}
 .netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .vol-lbl {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .vol-num {{ color: {ink}; font-size: 12px; font-weight: 600; }}
 .tgl {{ min-width: 32px; min-height: 18px; border-radius: 999px; background: {track};
-        transition: background 140ms ease; }}
+        transition: background {CSS_MS}ms ease-out; }}
 .tgl.on {{ background: {acc}; }}
 .tgl-knob {{ min-width: 14px; min-height: 14px; border-radius: 999px; background: #ffffff;
-             margin: 2px; transition: margin 120ms ease; }}
+             margin: 2px; transition: margin {CSS_MS}ms ease-out; }}
 """
 
 
@@ -827,9 +843,10 @@ class Indicator:
         self._cur_bat = None
         self._cur_wifi = None
         self._cur_cpu = None
-        self._slide_src = 0        # таймер слайд-анимации панели (margin top)
-        self._slide_cb = None      # колбэк завершения slide-out (скрыть панель)
-        self._cur_top = 60         # текущий margin top панели
+        self._panel_fade_src = 0   # таймер fade-анимации панели
+        self._panel_fade_cb = None
+        self._panel_op = 1.0       # текущая прозрачность outer панели
+        self._panel_closing = False
         self.vol_muted = False
         self.mic_muted = False
         # views / hit-testing
@@ -854,6 +871,10 @@ class Indicator:
         self._mon_src = 0         # debounce-таймер событий inotify (state/settings)
         self._clk_hide_src = 0    # отложенное скрытие окна часов
         self._clk_timer_src = 0   # обновление времени/уведомлений, пока окно часов открыто
+        self._clk_fade_src = 0    # таймер fade-анимации окна часов
+        self._clk_fade_cb = None
+        self._clk_op = 1.0        # текущая прозрачность outer окна часов
+        self._clk_closing = False
         self._clk_hover_on = False
         self._clk_pop_hover = False
         self._clk_cal_key = None
@@ -1178,6 +1199,7 @@ class Indicator:
         self._clk_info.get_style_context().add_class("cal-info")
         self._clk_info.set_xalign(0.5)
         outer.pack_start(self._clk_info, False, False, 0)
+        self._clk_outer = outer
 
         pop.add(outer)
         pop.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
@@ -1207,6 +1229,8 @@ class Indicator:
     def on_clock_pop_enter(self, _w, event=None):
         self._clk_pop_hover = True
         self._clk_cancel_hide()
+        if self._clk_closing:
+            self._clock_fade_in()
         if event is not None:
             self._clock_pop_hover_at(event.x, event.y)
         return False
@@ -1387,13 +1411,13 @@ class Indicator:
         start = 296
         end = 592 if delta > 0 else 0
         hadj.set_value(start)
-        steps = 8
+        steps = SURFACE_STEPS
         st = {"i": 0}
 
         def tick():
             st["i"] += 1
             t = st["i"] / steps
-            e = 1.0 - (1.0 - t) ** 3
+            e = ease_open(t)
             hadj.set_value(round(start + (end - start) * e))
             if st["i"] >= steps:
                 self._cal_anim_src = 0
@@ -1401,7 +1425,7 @@ class Indicator:
                 return False
             return True
 
-        self._cal_anim_src = GLib.timeout_add(16, tick)
+        self._cal_anim_src = GLib.timeout_add(FRAME_MS, tick)
 
     def _calendar_commit(self, delta):
         now = time.localtime()
@@ -1420,7 +1444,7 @@ class Indicator:
 
     def _clk_sched_hide(self):
         self._clk_cancel_hide()
-        self._clk_hide_src = GLib.timeout_add(220, self._clk_hide_check)
+        self._clk_hide_src = GLib.timeout_add(HOVER_HIDE_MS, self._clk_hide_check)
 
     def _clk_hide_check(self):
         self._clk_hide_src = 0
@@ -1428,12 +1452,60 @@ class Indicator:
             self.hide_clock_pop()
         return False
 
+    def _clock_fade(self, start, end, opening, done=None):
+        if self._clk_fade_src:
+            GLib.source_remove(self._clk_fade_src)
+            self._clk_fade_src = 0
+        self._clk_fade_cb = done
+        self._clk_op = start
+        self._clk_outer.set_opacity(max(0.0, min(1.0, start)))
+        st = {"i": 0}
+
+        def tick():
+            st["i"] += 1
+            t = st["i"] / SURFACE_STEPS
+            e = ease_open(t) if opening else ease_close(t)
+            v = start + (end - start) * e
+            self._clk_op = v
+            self._clk_outer.set_opacity(max(0.0, min(1.0, v)))
+            if st["i"] >= SURFACE_STEPS:
+                self._clk_op = end
+                self._clk_outer.set_opacity(end)
+                self._clk_fade_src = 0
+                cb, self._clk_fade_cb = self._clk_fade_cb, None
+                if cb:
+                    cb()
+                return False
+            return True
+
+        self._clk_fade_src = GLib.timeout_add(FRAME_MS, tick)
+
+    def _clock_fade_in(self):
+        if self._clk_fade_src:
+            GLib.source_remove(self._clk_fade_src)
+            self._clk_fade_src = 0
+        self._clk_fade_cb = None
+        self._clk_closing = False
+        start = self._clk_op if self._clk_pop_win.get_visible() else 0.0
+        if start >= 1.0:
+            self._clk_op = 1.0
+            self._clk_outer.set_opacity(1.0)
+            return
+        self._clock_fade(start, 1.0, True)
+
     def show_clock_pop(self):
         if self._clk_pop_win.get_visible():
+            if self._clk_closing:
+                self._clk_cancel_hide()
+                self._clock_fade_in()
             return
         self._cal_view = None
+        self._clk_closing = False
         self._clock_update(force_cal=True)
+        self._clk_op = 0.0
+        self._clk_outer.set_opacity(0.0)
         self._clk_pop_win.show()
+        self._clock_fade(0.0, 1.0, True)
         GLib.idle_add(self._cal_center_now)
         GLib.idle_add(self._cal_clip_pass)
         GLib.timeout_add(150, self._cal_clip_pass)
@@ -1441,6 +1513,24 @@ class Indicator:
             self._clk_timer_src = GLib.timeout_add(1000, self._clk_tick)
 
     def hide_clock_pop(self):
+        if self._clk_closing or not self._clk_pop_win.get_visible():
+            return
+        self._clk_closing = True
+        self._clk_cancel_hide()
+        if self._cal_anim_src:
+            GLib.source_remove(self._cal_anim_src)
+            self._cal_anim_src = 0
+        if self._clk_timer_src:
+            GLib.source_remove(self._clk_timer_src)
+            self._clk_timer_src = 0
+        self._clock_nav_hover(None)
+        self._clock_day_hover(None)
+        if self._clk_op <= 0.0:
+            self._finish_clock_hide()
+            return
+        self._clock_fade(self._clk_op, 0.0, False, self._finish_clock_hide)
+
+    def _finish_clock_hide(self):
         if self._cal_anim_src:
             GLib.source_remove(self._cal_anim_src)
             self._cal_anim_src = 0
@@ -1451,6 +1541,9 @@ class Indicator:
         self._clock_nav_hover(None)
         self._clock_day_hover(None)
         self._clk_pop_win.hide()
+        self._clk_closing = False
+        self._clk_op = 1.0
+        self._clk_outer.set_opacity(1.0)
         self._clk_hover_on = False
         self._clk_pop_hover = False
         self._cal_view = None
@@ -1621,7 +1714,7 @@ class Indicator:
         self.outer.pack_start(self.views_box, True, True, 0)
 
         self.panel_win.add(self.outer)
-        self.panel_win.connect("hide", lambda *_: self._panel_slide_stop())
+        self.panel_win.connect("hide", lambda *_: self._panel_fade_stop())
         self.panel_win.connect("size-allocate", self._hits_invalid)
         self.panel_win.add_events(
             Gdk.EventMask.ENTER_NOTIFY_MASK
@@ -2200,12 +2293,12 @@ class Indicator:
             if not show:
                 self.blur_clip.hide()
             return
-        steps = 9
+        steps = SURFACE_STEPS
         state = {"i": 0}
         def tick():
             state["i"] += 1
             t = state["i"] / steps
-            e = 1 - (1 - t) ** 3  # ease-out
+            e = ease_open(t) if show else ease_close(t)
             h = start + (end - start) * e
             self._guard_resize(300)
             self.blur_clip.set_size_request(-1, max(0, int(round(h))))
@@ -2218,7 +2311,7 @@ class Indicator:
                 return False
             return True
         self._guard_resize(450)
-        self._blur_src = GLib.timeout_add(16, tick)
+        self._blur_src = GLib.timeout_add(FRAME_MS, tick)
 
     def _settings_height(self):
         _mn, nat = self.settings_content.get_preferred_height()
@@ -2276,13 +2369,13 @@ class Indicator:
                 self.settings_clip.hide()
                 self.settings_content.hide()
             return
-        steps = 12 if full_h > 120 else 8
+        steps = SURFACE_STEPS
         state = {"i": 0}
 
         def tick():
             state["i"] += 1
             t = state["i"] / steps
-            e = 1 - (1 - t) ** 3  # ease-out
+            e = ease_open(t) if show else ease_close(t)
             h = start + (end - start) * e
             self._guard_resize(300)
             self.settings_clip.set_size_request(-1, max(0, int(round(h))))
@@ -2296,7 +2389,7 @@ class Indicator:
                 return False
             return True
         self._guard_resize(450)
-        self._settings_src = GLib.timeout_add(16, tick)
+        self._settings_src = GLib.timeout_add(FRAME_MS, tick)
 
     # --- data --------------------------------------------------------------
     def _worker_loop(self):
@@ -2830,75 +2923,74 @@ class Indicator:
         self._after(1500)
 
     # --- hover / click (single input window) --------------------------------
-    def _panel_margin_top(self, v):
-        v = int(max(0, v))
-        self._cur_top = v
-        GtkLayerShell.set_margin(self.panel_win, GtkLayerShell.Edge.TOP, v)
-
-    def _panel_slide_stop(self):
-        if self._slide_src:
-            GLib.source_remove(self._slide_src)
-            self._slide_src = 0
-        self._slide_cb = None
-        self._stop_refresh_timer()
-        self._panel_margin_top(60)          # штатный top панели
-
-    def _panel_slide(self, start, end, steps, ease_out, done=None):
-        """Анимация margin top панели: start→end за steps кадров × 16 мс."""
-        if self._slide_src:
-            GLib.source_remove(self._slide_src)
-            self._slide_src = 0
-        self._slide_cb = done
-        self._panel_margin_top(start)
+    def _panel_fade(self, start, end, opening, done=None):
+        """Плавное появление/скрытие панели: прозрачность outer за SURFACE_STEPS кадров."""
+        if self._panel_fade_src:
+            GLib.source_remove(self._panel_fade_src)
+            self._panel_fade_src = 0
+        self._panel_fade_cb = done
+        self._panel_op = start
+        self.outer.set_opacity(max(0.0, min(1.0, start)))
         st = {"i": 0}
 
         def step():
             st["i"] += 1
-            t = st["i"] / steps
-            e = (1.0 - (1.0 - t) ** 3) if ease_out else (t * t)   # in: ease-out cubic, out: ease-in
-            if st["i"] >= steps:
-                self._panel_margin_top(end)
-                self._slide_src = 0
-                cb, self._slide_cb = self._slide_cb, None
+            t = st["i"] / SURFACE_STEPS
+            e = ease_open(t) if opening else ease_close(t)
+            v = start + (end - start) * e
+            self._panel_op = v
+            self.outer.set_opacity(max(0.0, min(1.0, v)))
+            if st["i"] >= SURFACE_STEPS:
+                self._panel_op = end
+                self.outer.set_opacity(end)
+                self._panel_fade_src = 0
+                cb, self._panel_fade_cb = self._panel_fade_cb, None
                 if cb:
                     cb()
                 return False
-            self._panel_margin_top(round(start + (end - start) * e))
             return True
 
-        self._slide_src = GLib.timeout_add(16, step)
+        self._panel_fade_src = GLib.timeout_add(FRAME_MS, step)
 
-    def _panel_slide_in(self):
-        """Плавное появление: выезд сверху вниз (44→60, 16 px, ease-out cubic)."""
-        if self._slide_src:
-            GLib.source_remove(self._slide_src)
-            self._slide_src = 0
-            self._slide_cb = None
-        start = self._cur_top if self.panel_win.get_visible() else 44
-        if start >= 60:
-            self._panel_margin_top(60)
-            return
-        steps = 7 if start <= 44 else max(2, round(7 * (60 - start) / 16))
-        self._panel_slide(start, 60, steps, True)
+    def _panel_fade_stop(self):
+        if self._panel_fade_src:
+            GLib.source_remove(self._panel_fade_src)
+            self._panel_fade_src = 0
+        self._panel_fade_cb = None
+        self._panel_closing = False
+        self._stop_refresh_timer()
+        self._panel_op = 1.0
+        self.outer.set_opacity(1.0)
 
-    def _panel_slide_out(self, done):
-        """Плавное скрытие: уезд вверх под бар (текущий top→44, 16 px, ease-in)."""
-        start = self._cur_top
-        if start <= 44:
-            self._panel_margin_top(60)
-            done()
+    def _panel_fade_in(self):
+        """Плавное появление панели (fade-in)."""
+        if self._panel_fade_src:
+            GLib.source_remove(self._panel_fade_src)
+            self._panel_fade_src = 0
+        self._panel_fade_cb = None
+        self._panel_closing = False
+        start = self._panel_op if self.panel_win.get_visible() else 0.0
+        if start >= 1.0:
+            self._panel_op = 1.0
+            self.outer.set_opacity(1.0)
             return
-        steps = max(2, round(7 * (start - 44) / 16))
-        self._panel_slide(start, 44, steps, False, done)
+        self._panel_fade(start, 1.0, True)
 
     def _hide_panel(self):
-        if not self.panel_win.get_visible() or self._slide_cb is not None:
+        if not self.panel_win.get_visible() or self._panel_closing:
             return
-        self._panel_slide_out(self._finish_hide)
+        self._panel_closing = True
+        if self._panel_op <= 0.0:
+            self._finish_hide()
+            return
+        self._panel_fade(self._panel_op, 0.0, False, self._finish_hide)
 
     def _finish_hide(self):
         self._stop_refresh_timer()
         self._hits_invalid()
+        self._panel_closing = False
+        self._panel_op = 1.0
+        self.outer.set_opacity(1.0)
         self.panel_win.hide()
         self._clear_hover()
         if self.view != "main":
@@ -2917,10 +3009,17 @@ class Indicator:
         self._hits_invalid()
         self.refresh()
         self._start_refresh_timer()
-        # плавное появление: панель выезжает сверху вниз
-        self._panel_slide_in()
-        # у видов нет собственных GdkWindow, поэтому показываем только окно панели
-        self.panel_win.show()
+        if self.panel_win.get_visible():
+            # уже показана (например, курсор вернулся во время fade-out)
+            if self._panel_closing:
+                self._panel_fade_in()
+        else:
+            # плавное появление: окно на месте, проявляем прозрачностью
+            self._panel_closing = False
+            self._panel_op = 0.0
+            self.outer.set_opacity(0.0)
+            self.panel_win.show()
+            self._panel_fade(0.0, 1.0, True)
         GLib.idle_add(self._slider_sync_idle)
 
     def _slider_sync_idle(self):
@@ -2943,7 +3042,7 @@ class Indicator:
                 self._hide_panel()
             return False
 
-        self.hide_src = GLib.timeout_add(260, check)
+        self.hide_src = GLib.timeout_add(HOVER_HIDE_MS, check)
 
     def on_pill_enter(self, *_):
         log("pill enter")
@@ -2972,6 +3071,9 @@ class Indicator:
         self.panel_hover = True
         self._touch_pointer()
         self._stop_overlap_watch()
+        if self._panel_closing and self.panel_win.get_visible():
+            # курсор вернулся во время fade-out — отменяем скрытие и проявляем обратно
+            self._panel_fade_in()
         return False
 
     def on_panel_motion(self, w, event):

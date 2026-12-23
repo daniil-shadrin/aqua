@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+"""aqua-notify — notification daemon для aqua.
+
+org.freedesktop.Notifications на Gio + GTK3 layer-shell (top-center под баром).
+Карточки в стиле панели (стекло/блюр/граница 2px/радиус 20), плавное появление и
+скрытие прозрачностью — те же 160 мс / 10 кадров / ease-out·ease-in, что у панели и часов.
+Токены: ~/.config/aqua/themes/<тема>.conf (mk_*), settings.conf (blur/glass/transparency/power).
+"""
+import fcntl
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+HOME = Path.home()
+CFG = HOME / ".config/aqua"
+LOCK = CFG / ".notify.lock"
+
+FRAME_MS = 16          # шаг кадров ≈60 fps
+SURFACE_STEPS = 10     # 10×16 = 160 мс: как появление панели/часов
+POPUP_TOP = 60         # под баром (bar: 10..44, зазор 16)
+GAP = 12               # расстояние между карточками
+
+DBUS_NAME = "org.freedesktop.Notifications"
+DBUS_PATH = "/org/freedesktop/Notifications"
+DBUS_IFACE = "org.freedesktop.Notifications"
+INTROSPECTION = """
+<node>
+  <interface name="org.freedesktop.Notifications">
+    <method name="Notify">
+      <arg type="s" direction="in"/>
+      <arg type="u" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="as" direction="in"/>
+      <arg type="a{sv}" direction="in"/>
+      <arg type="i" direction="in"/>
+      <arg type="u" direction="out"/>
+    </method>
+    <method name="CloseNotification"><arg type="u" direction="in"/></method>
+    <method name="GetCapabilities"><arg type="as" direction="out"/></method>
+    <method name="GetServerInformation">
+      <arg type="s" direction="out"/><arg type="s" direction="out"/>
+      <arg type="s" direction="out"/><arg type="s" direction="out"/>
+    </method>
+    <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+    <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  </interface>
+</node>
+"""
+
+
+def ease_open(t):
+    return 1.0 - (1.0 - t) ** 2
+
+
+def ease_close(t):
+    return t ** 2
+
+
+def read_conf(path, defaults=None):
+    d = dict(defaults or {})
+    try:
+        for line in Path(path).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                v = v[1:-1]
+            d[k.strip()] = v
+    except OSError:
+        pass
+    return d
+
+
+def rgba(hexstr, alpha=None):
+    h = str(hexstr).strip()
+    if h.startswith(("rgb(", "rgba(")):
+        return h
+    h = h.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if len(h) < 6:
+        return "rgba(0,0,0,0.5)"
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    a = int(h[6:8], 16) / 255 if len(h) >= 8 else 1.0
+    if alpha is not None:
+        a = alpha
+    return f"rgba({r},{g},{b},{a:.3f})"
+
+
+def opaque_hex(v):
+    h = str(v).strip().lstrip("#")
+    if len(h) == 8:
+        return "#" + h[:6] + "ff"
+    if len(h) == 6:
+        return "#" + h + "ff"
+    return v
+
+
+def effective(st):
+    power = st.get("power", "off") == "on"
+    transparency = st.get("transparency", "on") == "on" and not power
+    blur = st.get("blur", "on") == "on" and not power and transparency
+    glass = st.get("glass", "on") == "on" and blur
+    return blur, glass, power, transparency
+
+
+def _int(v, default):
+    try:
+        return int(float(str(v).strip().rstrip("px")))
+    except Exception:
+        return default
+
+
+def _pair(v, default):
+    try:
+        a, b = [int(float(x.strip())) for x in str(v).split(",")[:2]]
+        return a, b
+    except Exception:
+        return default
+
+
+def _font_px(v, default=14):
+    try:
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*$", str(v))
+        return int(round(float(m.group(1)) * 4 / 3)) if m else default
+    except Exception:
+        return default
+
+
+def theme_name():
+    try:
+        return json.loads((CFG / "state.json").read_text()).get("theme", "light")
+    except Exception:
+        return "light"
+
+
+def design():
+    name = theme_name()
+    t = read_conf(CFG / "themes" / f"{name}.conf")
+    st = read_conf(CFG / "settings.conf", {
+        "blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off",
+    })
+    blur, glass, _power, transparency = effective(st)
+    bg = t.get("mk_bg", "#2a2b2fff")
+    if glass and t.get("mk_bg_glass"):
+        bg = t["mk_bg_glass"]
+    elif blur and t.get("mk_bg_blur"):
+        bg = t["mk_bg_blur"]
+    if not transparency:
+        bg = opaque_hex(bg)
+        border = t.get("mk_border", "#ffffff24")
+    else:
+        border = t.get("mk_border_glass", t.get("mk_border", "#ffffff24")) if glass else t.get("mk_border", "#ffffff24")
+    pv, ph = _pair(t.get("mk_padding", "14,16"), (14, 16))
+    mw, _mn = _pair(t.get("mk_width", "380"), (380, 0))
+    return {
+        "bg": bg,
+        "border": border,
+        "text": t.get("mk_text", "#ecedeeff"),
+        "low": t.get("mk_low_border", "#ffffff14"),
+        "crit": t.get("mk_crit_border", "#f07167ff"),
+        "radius": _int(t.get("mk_radius", "20"), 20),
+        "border_size": _int(t.get("mk_border_size", "2"), 2),
+        "pad_v": pv,
+        "pad_h": ph,
+        "icon_size": _int(t.get("mk_icon_size", "40"), 40),
+        "icon_radius": _int(t.get("mk_icon_radius", "11"), 11),
+        "width": max(260, mw),
+        "max_visible": max(1, _int(t.get("mk_max_visible", "3"), 3)),
+        "timeout": max(1000, _int(t.get("mk_timeout", "5000"), 5000)),
+        "font_px": _font_px(t.get("mk_font", "Inter 10.5"), 14),
+    }
+
+
+def build_css(d):
+    bs = d["border_size"]
+    r = d["radius"]
+    fs = d["font_px"]
+    return f"""
+window#aqua-notify {{ background-color: transparent; }}
+.card {{
+    background-color: {rgba(d["bg"])};
+    border: {bs}px solid {rgba(d["border"])};
+    border-radius: {r}px;
+    padding: {d["pad_v"]}px {d["pad_h"]}px;
+}}
+.card.low {{ border-color: {rgba(d["low"])}; }}
+.card.crit {{ border-color: {rgba(d["crit"])}; }}
+.summary {{ color: {rgba(d["text"])}; font-size: {fs}px; font-weight: 700; }}
+.body {{ color: {rgba(d["text"])}; font-size: {fs}px; font-weight: 500; }}
+.badge {{
+    background-color: {rgba(d["text"], 0.14)};
+    color: {rgba(d["text"])};
+    border-radius: {d["icon_radius"]}px;
+    font-size: 15px;
+    font-weight: 700;
+}}
+"""
+
+
+def _round_pixbuf(pb, size, radius):
+    try:
+        import io
+        from PIL import Image, ImageChops, ImageDraw
+        data = pb.save_to_bufferv("png", [], [])[1]
+        im = Image.open(io.BytesIO(data)).convert("RGBA")
+        im.thumbnail((size, size), Image.LANCZOS)
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
+        canvas.putalpha(ImageChops.multiply(canvas.getchannel("A"), mask))
+        raw = canvas.tobytes()
+        return GdkPixbuf.Pixbuf.new_from_bytes(
+            GLib.Bytes.new(raw), GdkPixbuf.Colorspace.RGB, True, 8, size, size, size * 4
+        )
+    except Exception:
+        return pb
+
+
+def load_icon_pixbuf(name, size):
+    if not name:
+        return None
+    try:
+        if os.path.isfile(name):
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(name, size, size, True)
+    except Exception:
+        pass
+    try:
+        theme = Gtk.IconTheme.get_default()
+        return theme.load_icon(str(name), size, Gtk.IconLookupFlags.FORCE_SIZE)
+    except Exception:
+        return None
+
+
+class Notifier:
+    def __init__(self):
+        self.conn = None
+        self.notifs = {}
+        self.next_id = 1
+        self.d = design()
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        self._apply_css()
+        self._build_window()
+        self._sig = self._theme_sig()
+        GLib.timeout_add(700, self._watch_theme)
+
+    # ---------------------------------------------------------------- theme ---
+    def _theme_sig(self):
+        out = []
+        for p in (CFG / "state.json", CFG / "settings.conf", CFG / "themes" / f"{theme_name()}.conf"):
+            try:
+                out.append(p.stat().st_mtime_ns)
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def _apply_css(self):
+        try:
+            self.css.load_from_data(build_css(self.d).encode("utf-8"))
+        except Exception as e:
+            print("aqua-notify: css:", e, file=sys.stderr)
+
+    def _watch_theme(self):
+        sig = self._theme_sig()
+        if sig != self._sig:
+            self._sig = sig
+            old_w = self.d.get("width")
+            self.d = design()
+            self._apply_css()
+            if self.d["width"] != old_w:
+                self._layout_window()
+        return True
+
+    # --------------------------------------------------------------- window ---
+    def _build_window(self):
+        self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.win.set_name("aqua-notify")
+        self.win.set_app_paintable(True)
+        vis = self.win.get_screen().get_rgba_visual()
+        if vis:
+            self.win.set_visual(vis)
+        self.win.set_decorated(False)
+        self.win.set_resizable(False)
+        GtkLayerShell.init_for_window(self.win)
+        GtkLayerShell.set_namespace(self.win, "aqua-notify")
+        GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.TOP)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.LEFT):
+            GtkLayerShell.set_anchor(self.win, edge, True)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, POPUP_TOP)
+        GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
+        GtkLayerShell.set_exclusive_zone(self.win, -1)
+        self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=GAP)
+        self.outer.show()
+        self.win.add(self.outer)
+        self._layout_window()
+
+    def _layout_window(self):
+        w = self.d["width"]
+        try:
+            display = Gdk.Display.get_default()
+            mon = display.get_primary_monitor() or display.get_monitor(0)
+            sw = mon.get_geometry().width if mon else 1920
+        except Exception:
+            sw = 1920
+        left = max(8, (sw - w) // 2)
+        self.win.set_size_request(w, -1)
+        self.outer.set_size_request(w, -1)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, left)
+
+    # ---------------------------------------------------------------- cards ---
+    def _icon_widget(self, n):
+        size = self.d["icon_size"]
+        radius = self.d["icon_radius"]
+        name = n["app_name"].strip().replace(" ", "-").lower()
+        for cand in (n["app_icon"], n["desktop"], name):
+            pb = load_icon_pixbuf(cand, size)
+            if pb is not None:
+                pb = _round_pixbuf(pb, size, radius)
+                img = Gtk.Image.new_from_pixbuf(pb)
+                img.set_halign(Gtk.Align.CENTER)
+                img.set_valign(Gtk.Align.CENTER)
+                return img
+        badge = Gtk.Box()
+        badge.get_style_context().add_class("badge")
+        badge.set_size_request(size, size)
+        letter = ""
+        for ch in n["app_name"].strip():
+            if ch.isalnum():
+                letter = ch.upper()
+                break
+        lbl = Gtk.Label(label=letter or "•")
+        lbl.set_halign(Gtk.Align.CENTER)
+        lbl.set_valign(Gtk.Align.CENTER)
+        badge.pack_start(lbl, True, True, 0)
+        return badge
+
+    def _set_body(self, lbl, body):
+        txt = str(body or "")
+        if not txt:
+            lbl.hide()
+            return
+        try:
+            lbl.set_markup(txt)
+        except Exception:
+            lbl.set_text(txt)
+        lbl.show()
+
+    def _set_urgency_class(self, n):
+        sc = n["card"].get_style_context()
+        for c in ("low", "crit"):
+            sc.remove_class(c)
+        if n["urgency"] == 0:
+            sc.add_class("low")
+        elif n["urgency"] >= 2:
+            sc.add_class("crit")
+
+    def _refresh_card(self, n):
+        n["sum_lbl"].set_text(n["summary"])
+        self._set_body(n["body_lbl"], n["body"])
+        self._set_urgency_class(n)
+        slot = n["icon_slot"]
+        for ch in list(slot.get_children()):
+            slot.remove(ch)
+            ch.destroy()
+        icon = self._icon_widget(n)
+        slot.pack_start(icon, True, True, 0)
+        icon.show_all()
+
+    def _make_card(self, n):
+        # EventBox — только приём событий; оформление (padding/border/radius) — на внутреннем Box
+        hit = Gtk.EventBox()
+        hit.add_events(
+            Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+            | Gdk.EventMask.BUTTON_PRESS_MASK
+        )
+        hit.connect("enter-notify-event", self._on_enter, n["id"])
+        hit.connect("leave-notify-event", self._on_leave, n["id"])
+        hit.connect("button-press-event", self._on_click, n["id"])
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card.get_style_context().add_class("card")
+        h = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        slot = Gtk.Box()
+        slot.set_size_request(self.d["icon_size"], self.d["icon_size"])
+        slot.set_valign(Gtk.Align.START)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sl = Gtk.Label()
+        sl.get_style_context().add_class("summary")
+        sl.set_xalign(0.0)
+        sl.set_line_wrap(True)
+        sl.set_max_width_chars(30)
+        sl.set_width_chars(1)
+        bl = Gtk.Label()
+        bl.get_style_context().add_class("body")
+        bl.set_xalign(0.0)
+        bl.set_line_wrap(True)
+        bl.set_max_width_chars(30)
+        bl.set_width_chars(1)
+        v.pack_start(sl, False, False, 0)
+        v.pack_start(bl, False, False, 0)
+        h.pack_start(slot, False, False, 0)
+        h.pack_start(v, True, True, 0)
+        card.pack_start(h, True, True, 0)
+        hit.add(card)
+        n["card"] = card
+        n["hit"] = hit
+        n["sum_lbl"] = sl
+        n["body_lbl"] = bl
+        n["icon_slot"] = slot
+        self._refresh_card(n)
+        return hit
+
+    # ------------------------------------------------------------ animation ---
+    def _animate_card(self, n, start, end, opening, done=None):
+        if n["anim_src"]:
+            GLib.source_remove(n["anim_src"])
+            n["anim_src"] = 0
+        n["anim_cb"] = done
+        n["op"] = start
+        n["card"].set_opacity(max(0.0, min(1.0, start)))
+        st = {"i": 0}
+        nid = n["id"]
+
+        def tick():
+            cur = self.notifs.get(nid)
+            if cur is not n:
+                return False
+            st["i"] += 1
+            t = st["i"] / SURFACE_STEPS
+            e = ease_open(t) if opening else ease_close(t)
+            v = start + (end - start) * e
+            n["op"] = v
+            n["card"].set_opacity(max(0.0, min(1.0, v)))
+            if st["i"] >= SURFACE_STEPS:
+                n["op"] = end
+                n["card"].set_opacity(end)
+                n["anim_src"] = 0
+                cb, n["anim_cb"] = n["anim_cb"], None
+                if cb:
+                    cb()
+                return False
+            return True
+
+        n["anim_src"] = GLib.timeout_add(FRAME_MS, tick)
+
+    # -------------------------------------------------------------- lifecycle --
+    def _cancel_timer(self, n):
+        if n["timer_src"]:
+            GLib.source_remove(n["timer_src"])
+            n["timer_src"] = 0
+
+    def _schedule_timer(self, n):
+        self._cancel_timer(n)
+        if n["timeout"] <= 0 or n["hovered"] or n["closing"]:
+            return
+        nid = n["id"]
+
+        def cb():
+            n["timer_src"] = 0
+            self._close(nid, 1, True)
+            return False
+
+        n["timer_src"] = GLib.timeout_add(n["timeout"], cb)
+
+    def _emit(self, signal, variant):
+        if self.conn is None:
+            return
+        try:
+            self.conn.emit_signal(None, DBUS_PATH, DBUS_IFACE, signal, variant)
+        except Exception as e:
+            print("aqua-notify: emit:", e, file=sys.stderr)
+
+    def _remove(self, nid, reason):
+        n = self.notifs.pop(nid, None)
+        if not n:
+            return
+        self._cancel_timer(n)
+        if n["anim_src"]:
+            GLib.source_remove(n["anim_src"])
+            n["anim_src"] = 0
+        n["anim_cb"] = None
+        hit = n.get("hit")
+        if hit is not None:
+            parent = hit.get_parent()
+            if parent is not None:
+                parent.remove(hit)
+            hit.destroy()
+        if not self.outer.get_children() and self.win.get_visible():
+            self.win.hide()
+        self._emit("NotificationClosed", GLib.Variant("(uu)", (nid, reason)))
+
+    def _close(self, nid, reason, animate=True):
+        n = self.notifs.get(nid)
+        if not n or n["closing"]:
+            return
+        n["closing"] = True
+        self._cancel_timer(n)
+        if animate and n["card"].get_mapped() and n["op"] > 0.0:
+            self._animate_card(n, n["op"], 0.0, False, lambda: self._remove(nid, reason))
+        else:
+            self._remove(nid, reason)
+
+    def _on_enter(self, _w, _event, nid):
+        if os.environ.get('AQUA_NOTIFY_DEBUG'): print('enter', nid, file=sys.stderr)
+        n = self.notifs.get(nid)
+        if n and not n["closing"]:
+            n["hovered"] = True
+            self._cancel_timer(n)
+        return False
+
+    def _on_leave(self, _w, _event, nid):
+        n = self.notifs.get(nid)
+        if n and not n["closing"]:
+            n["hovered"] = False
+            self._schedule_timer(n)
+        return False
+
+    def _on_click(self, _w, event, nid):
+        if os.environ.get('AQUA_NOTIFY_DEBUG'): print('click', nid, event.type, event.button, file=sys.stderr)
+        if event.type != Gdk.EventType.BUTTON_PRESS:
+            return False
+        n = self.notifs.get(nid)
+        if not n or n["closing"]:
+            return True
+        if event.button == 1:
+            acts = n["actions"]
+            key = None
+            for i in range(0, len(acts) - 1, 2):
+                if acts[i] == "default":
+                    key = "default"
+                    break
+            if key is None and len(acts) >= 2:
+                key = acts[0]
+            if key is not None:
+                self._emit("ActionInvoked", GLib.Variant("(us)", (nid, key)))
+        self._close(nid, 2, True)
+        return True
+
+    # --------------------------------------------------------------- D-Bus ----
+    def _hint(self, hints, key):
+        v = hints.get(key) if hints else None
+        if v is None:
+            return None
+        try:
+            return v.unpack()
+        except Exception:
+            return None
+
+    def _dbus_notify(self, app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout):
+        urgency = 1
+        try:
+            u = self._hint(hints, "urgency")
+            if u is not None:
+                urgency = int(u)
+        except Exception:
+            pass
+        desktop = str(self._hint(hints, "desktop-entry") or "")
+        timeout = int(expire_timeout)
+        if timeout < 0:
+            timeout = 0 if urgency >= 2 else self.d["timeout"]
+        elif timeout > 0:
+            timeout = max(1000, timeout)
+        acts = list(actions or [])
+
+        if replaces_id and replaces_id in self.notifs:
+            n = self.notifs[replaces_id]
+            if n["closing"]:
+                self._close(replaces_id, 4, False)
+            else:
+                self._cancel_timer(n)
+                if n["anim_src"]:
+                    GLib.source_remove(n["anim_src"])
+                    n["anim_src"] = 0
+                    n["anim_cb"] = None
+                n.update({
+                    "app_name": app_name or "", "app_icon": app_icon or "", "desktop": desktop,
+                    "summary": summary or "", "body": body or "", "actions": acts,
+                    "urgency": urgency, "timeout": timeout, "hovered": False,
+                })
+                n["op"] = 1.0
+                n["card"].set_opacity(1.0)
+                self._refresh_card(n)
+                self._schedule_timer(n)
+                return replaces_id
+
+        nid = self.next_id
+        self.next_id += 1
+        n = {
+            "id": nid, "app_name": app_name or "", "app_icon": app_icon or "", "desktop": desktop,
+            "summary": summary or "", "body": body or "", "actions": acts, "urgency": urgency,
+            "timeout": timeout, "timer_src": 0, "anim_src": 0, "anim_cb": None, "op": 0.0,
+            "hovered": False, "closing": False, "card": None,
+        }
+        self.notifs[nid] = n
+        hit = self._make_card(n)
+        n["card"].set_opacity(0.0)
+        self.outer.pack_end(hit, False, False, 0)
+        hit.show_all()
+        if not self.win.get_visible():
+            self.win.show()
+        self._animate_card(n, 0.0, 1.0, True)
+        self._schedule_timer(n)
+
+        active = [k for k, v in self.notifs.items() if not v["closing"]]
+        maxv = self.d["max_visible"]
+        while len(active) > maxv:
+            old = active.pop(0)
+            self._close(old, 1, True)
+        return nid
+
+    def _dbus_call(self, conn, sender, path, iface, method, params, invocation):
+        try:
+            if method == "Notify":
+                app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout = params.unpack()
+                nid = self._dbus_notify(
+                    app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout
+                )
+                invocation.return_value(GLib.Variant("(u)", (nid,)))
+            elif method == "CloseNotification":
+                (nid,) = params.unpack()
+                self._close(nid, 3, True)
+                invocation.return_value(GLib.Variant("()", ()))
+            elif method == "GetCapabilities":
+                caps = ["actions", "body", "body-markup", "icon-static"]
+                invocation.return_value(GLib.Variant("(as)", (caps,)))
+            elif method == "GetServerInformation":
+                invocation.return_value(GLib.Variant("(ssss)", ("aqua-notify", "aqua", "1.0", "1.2")))
+            else:
+                invocation.return_dbus_error(
+                    "org.freedesktop.DBus.Error.UnknownMethod", f"Unknown method {method}"
+                )
+        except Exception as e:
+            print("aqua-notify: dbus:", e, file=sys.stderr)
+            try:
+                invocation.return_dbus_error("org.freedesktop.Notifications.Error", str(e))
+            except Exception:
+                pass
+        return None
+
+
+def main():
+    try:
+        lock = open(LOCK, "w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except Exception:
+        print("aqua-notify: already running", file=sys.stderr)
+        return 1
+
+    notifier = Notifier()
+    info = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION).lookup_interface(DBUS_IFACE)
+
+    def on_bus_acquired(conn, _name):
+        notifier.conn = conn
+        try:
+            conn.register_object(DBUS_PATH, info, notifier._dbus_call, None, None)
+        except Exception as e:
+            print("aqua-notify: register:", e, file=sys.stderr)
+
+    def on_name_lost(_conn, _name):
+        print("aqua-notify: cannot own org.freedesktop.Notifications (already running?)", file=sys.stderr)
+        GLib.idle_add(Gtk.main_quit)
+
+    Gio.bus_own_name(
+        Gio.BusType.SESSION, DBUS_NAME, Gio.BusNameOwnerFlags.NONE,
+        on_bus_acquired, None, on_name_lost,
+    )
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

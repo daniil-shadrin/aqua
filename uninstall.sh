@@ -8,7 +8,7 @@ BIN_DIR="$HOME/.local/bin"
 
 say() { printf '\033[1;34m::\033[0m %s\n' "$*"; }
 
-say "Останавливаю апплет и удаляю движок ($AQUA_DIR)"
+say "Останавливаю апплет/уведомления и удаляю движок ($AQUA_DIR)"
 python3 - <<'PY' || true
 import os, pathlib, signal
 for p in pathlib.Path("/proc").iterdir():
@@ -18,7 +18,7 @@ for p in pathlib.Path("/proc").iterdir():
         args = (p / "cmdline").read_bytes().split(b"\0")
     except OSError:
         continue
-    if args and any(b"bin/aqua-cc" in a for a in args) and b"python" in args[0]:
+    if args and any((b"bin/aqua-cc" in a or b"bin/aqua-notify" in a) for a in args) and b"python" in args[0]:
         os.kill(int(p.name), signal.SIGTERM)
 PY
 rm -rf "$AQUA_DIR"
@@ -44,8 +44,8 @@ fc-cache -f >/dev/null 2>&1 || true
 say "Готово. Что осталось вручную (если нужно):"
 cat <<'EOF'
   • ~/.config/niri/config.kdl: удалить блоки между «// >>> aqua … // <<< aqua» и «// >>> aqua effects … // <<< aqua effects»,
-    а также строки spawn-at-startup для aqua/waybar/mako, если они больше не нужны (бэкап до установки: config.kdl.aqua-bak);
-  • ~/.config/waybar/{config.jsonc,style.css}, ~/.config/fuzzel/fuzzel.ini, ~/.config/mako/config,
+    а также строки spawn-at-startup для aqua/waybar/aqua-notify, если они больше не нужны (бэкап до установки: config.kdl.aqua-bak);
+  • ~/.config/waybar/{config.jsonc,style.css}, ~/.config/fuzzel/fuzzel.ini,
     ~/.config/gtk-3.0/gtk.css, ~/.config/swaylock/config, ~/.config/alacritty/themes/aqua.toml — сгенерированные файлы темы;
   • ~/.local/share/fonts/Inter*.ttf — шрифт Inter (можно оставить);
   • обои ~/.local/share/wallpapers/aqua-*.png.

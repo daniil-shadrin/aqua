@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aqua — установка / обновление темы рабочего стола (Arch + niri: waybar, fuzzel, mako, alacritty, GTK)
+# aqua — установка / обновление темы рабочего стола (Arch + niri: waybar, fuzzel, aqua-notify, alacritty, GTK)
 # Идемпотентно: можно запускать повторно после `git pull` — настройки (settings.conf) и выбранная
 # тема (state.json) сохраняются, чужие конфиги не затираются (делаются бэкапы *.aqua-bak).
 set -euo pipefail
@@ -12,12 +12,12 @@ BIN_DIR="$HOME/.local/bin"
 say()  { printf '\033[1;34m::\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
 
-PACMAN_HINT="sudo pacman -S niri waybar fuzzel mako alacritty swaylock awww python-numpy python-pillow python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumber libnotify"
+PACMAN_HINT="sudo pacman -S niri waybar fuzzel alacritty swaylock awww python-numpy python-pillow python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumber libnotify"
 
 # ------------------------------------------------------------------ 1. зависимости --
 say "Проверяю зависимости…"
 missing=()
-for c in niri waybar fuzzel mako alacritty swaylock python3 fc-cache; do
+for c in niri waybar fuzzel alacritty swaylock python3 fc-cache; do
     command -v "$c" >/dev/null 2>&1 || missing+=("$c")
 done
 if ! command -v awww >/dev/null 2>&1 && ! command -v swww >/dev/null 2>&1; then
@@ -48,7 +48,7 @@ fi
 # ------------------------------------------------------------------ 2. движок темы --
 say "Ставлю движок aqua в $AQUA_DIR"
 mkdir -p "$AQUA_DIR"/{bin,themes,templates,tools} "$BIN_DIR"
-install -m 755 "$REPO/bin/aqua" "$REPO/bin/aqua-cc" "$AQUA_DIR/bin/"
+install -m 755 "$REPO/bin/aqua" "$REPO/bin/aqua-cc" "$REPO/bin/aqua-notify" "$AQUA_DIR/bin/"
 cp -f "$REPO"/themes/*.conf "$AQUA_DIR/themes/"
 cp -f "$REPO"/templates/* "$AQUA_DIR/templates/"
 cp -f "$REPO"/tools/* "$AQUA_DIR/tools/"

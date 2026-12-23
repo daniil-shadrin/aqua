@@ -67,7 +67,7 @@ tooltip label {
     font-weight: 500;
     min-width: 0;           /* сброс дефолтного min-width waybar: кнопка = текст + равные поля */
     font-feature-settings: "tnum";   /* табличные цифры: пилюли 1..9 одинаковой ширины */
-    transition: background 120ms ease, color 120ms ease;
+    transition: background 120ms ease-out, color 120ms ease-out;
 }
 
 #workspaces button.active {
@@ -82,6 +82,10 @@ tooltip label {
 
 #workspaces button:hover {
     color: {{ink}};
+}
+
+#workspaces button.active:hover {
+    color: {{ws_active_color}};
 }
 
 #workspaces button:first-child {
@@ -153,7 +157,7 @@ tooltip label {
     letter-spacing: 0.4px;
     padding: 0 8px;
     min-height: 22px;
-    border-radius: 6px;
+    border-radius: 12px;
     background: {{ws_bg}};
     margin: 6px 0;
 }
