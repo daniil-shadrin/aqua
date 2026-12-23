@@ -45,6 +45,9 @@
   скруглениях между карточками; тени/радиус уведомлений остаются);
   **Glass** (`glass=on`): более прозрачные «стеклянные» фоны и светлая кромка-блик.
 - **fuzzel** (центрированный лаунчер), **mako** (баннеры по центру сверху, под баром), **alacritty**, **swaylock**, **GTK3/4**.
+- **Системная схема**: при смене темы переключаются `gsettings org.gnome.desktop.interface color-scheme`
+  (`prefer-dark`/`default` — это видят xdg-desktop-portal, libadwaita-приложения и Firefox) и
+  `gtk-application-prefer-dark-theme` в `~/.config/gtk-3.0/settings.ini` и `~/.config/gtk-4.0/settings.ini`.
 - **Шрифты**: Inter — везде в UI (fontconfig-алиасы + gsettings + gtk settings.ini),
   JetBrainsMono Nerd Font — терминал и моно.
 - **Обои**: генератор в движке (numpy + Pillow) — градиент, цветные ленты, мягкие засветки, зерно.
