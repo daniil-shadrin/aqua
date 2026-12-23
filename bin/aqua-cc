@@ -663,6 +663,8 @@ def build_css(t, st):
         tile_bg = "rgba(255,255,255,0.075)" if dark else "rgba(255,255,255,0.62)"
         rim = "rgba(255,255,255,0.10)" if dark else "rgba(255,255,255,0.75)"
         hover_bg = "rgba(255,255,255,0.11)" if dark else "rgba(255,255,255,0.9)"
+    cap_bg = "rgba(255,255,255,0.08)" if dark else "rgba(255,255,255,0.80)"
+    cap_hover = "rgba(255,255,255,0.15)" if dark else "rgba(255,255,255,1.0)"
     knob_shadow = "0 1px 2px rgba(0,0,0,0.25)"
     return f"""
 window {{ background: transparent; }}
@@ -692,6 +694,9 @@ entry selection {{ background: {acc}; color: #ffffff; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
+.capsule {{ background: {cap_bg}; border: 1px solid {rgba(ink, 0.10)}; border-radius: 999px;
+            padding: 8px 12px; transition: background 140ms ease, border-color 140ms ease; }}
+.capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.45)}; }}
 .netrow {{ border-radius: 10px; padding: 6px 8px; transition: background 140ms ease; }}
 .netrow.hover {{ background: {hover_bg}; }}
 .netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color 140ms ease; }}
@@ -1132,7 +1137,8 @@ class Indicator:
         status_tile.pack_start(self.bat_row, False, False, 0)
         status_tile.pack_start(self.cpu_row, False, False, 0)
         status_tile.pack_start(self._build_brightness_block(), False, False, 0)
-        self.add_hit(self.wifi_row, on_click=lambda b: self.on_wifi_row_click(b), hover=False, cursor=True)
+        self.wifi_row.get_style_context().add_class("capsule")
+        self.add_hit(self.wifi_row, on_click=lambda b: self.on_wifi_row_click(b), hover=True, cursor=True)
 
         vol_tile = self.build_volume_tile()
 
