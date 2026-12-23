@@ -369,13 +369,22 @@ def tokens(theme):
     acc_default = theme.get("accent", "#0A84FF")
     acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else acc_default
 
-    # Активный воркспейс и выбор в fuzzel — акцентный цвет, текст/подсветка контрастные.
-    sel_fg = contrast_hex(acc_eff)
-    d["ws_active_bg"] = acc_eff + "b3"   # плашка текущего воркспейса — полупрозрачный акцент (70%)
+    # Активный воркспейс, выбор в fuzzel и активная граница окна — полупрозрачный акцент.
+    alpha = "99"                       # ~60% непрозрачности
+    def tinted_fg(hex6):
+        """Контрастный текст поверх акцента с альфой на фоне hex6."""
+        return contrast_hex(mix(acc_eff, hex6, 1.0 - int(alpha, 16) / 255.0))
+    ws_base = str(d.get("paper", "#FFFFFF"))[:7]
+    sel_fg = tinted_fg(ws_base)
+    d["ws_active_bg"] = acc_eff + alpha
     d["ws_active_color"] = sel_fg
-    d["fz_selection"] = acc_eff + "ff"
-    d["fz_selection_text"] = sel_fg + "ff"
-    d["fz_selection_match"] = sel_fg + "ff"
+    fz_base = opaque(d.get("fz_bg", "#26272bff"))[:7]
+    fz_sel_fg = tinted_fg(fz_base)
+    d["fz_selection"] = acc_eff + alpha
+    d["fz_selection_text"] = fz_sel_fg + "ff"
+    d["fz_selection_match"] = fz_sel_fg + "ff"
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("niri_border_active", ""))):
+        d["niri_border_active"] = d["niri_border_active"] + alpha
     fz_fg = ensure_contrast(acc_eff, d.get("fz_bg", "#26272bff"), 3.5)
     d["fz_prompt_color"] = fz_fg + "ff"
     d["fz_match"] = fz_fg + "ff"
