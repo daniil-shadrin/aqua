@@ -327,10 +327,19 @@ def write_settings(data):
 
 
 # ------------------------------------------------------------------- state ---
+_STATE_CACHE = {"mtime": None, "data": None}
+
+
 def read_state():
     import json
     try:
-        return json.loads(STATE.read_text())
+        mt = STATE.stat().st_mtime_ns
+        if _STATE_CACHE["mtime"] == mt and _STATE_CACHE["data"] is not None:
+            return dict(_STATE_CACHE["data"])
+        d = json.loads(STATE.read_text())
+        _STATE_CACHE["mtime"] = mt
+        _STATE_CACHE["data"] = d
+        return dict(d)
     except Exception:
         return {}
 
@@ -340,6 +349,8 @@ def write_state(**kw):
     s = read_state()
     s.update(kw)
     write_atomic(STATE, json.dumps(s, ensure_ascii=False, indent=2) + "\n")
+    _STATE_CACHE["mtime"] = STATE.stat().st_mtime_ns
+    _STATE_CACHE["data"] = dict(s)
 
 
 # -------------------------------------------------------------------- niri ---
