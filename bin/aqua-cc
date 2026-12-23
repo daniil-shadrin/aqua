@@ -676,6 +676,8 @@ scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none
 .tile {{ background: {tile_bg}; border-radius: 18px; padding: 10px 12px; }}
 .sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
+.st-sub {{ color: {sub}; font-size: 12px; font-weight: 600; }}   /* строки Wi-Fi/Battery/CPU — шрифт как у 50% */
+.st-val {{ color: {ink}; font-size: 12px; font-weight: 600; }}
 .hint {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 entry {{ background: {tile_bg}; color: {ink}; border-radius: 8px; padding: 3px 7px; font-size: 11px;
          font-weight: 600; min-height: 20px; border: 1px solid transparent;
@@ -694,7 +696,7 @@ entry selection {{ background: {acc}; color: #ffffff; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
-.capsule {{ background: {cap_bg}; border: 1px solid {rgba(ink, 0.10)}; border-radius: 999px;
+.capsule {{ background: {cap_bg}; border: 1px solid {rgba(ink, 0.10)}; border-radius: 12px;
             padding: 8px 12px; transition: background 140ms ease, border-color 140ms ease; }}
 .capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.45)}; }}
 .netrow {{ border-radius: 10px; padding: 6px 8px; transition: background 140ms ease; }}
@@ -1038,10 +1040,10 @@ class Indicator:
         icon = Gtk.Image()
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         t = Gtk.Label(label=title)
-        t.get_style_context().add_class("sub")
+        t.get_style_context().add_class("st-sub")
         t.set_xalign(0)
         v = Gtk.Label(label="…")
-        v.get_style_context().add_class("value")
+        v.get_style_context().add_class("st-val")
         v.set_xalign(0)
         texts.pack_start(t, False, False, 0)
         texts.pack_start(v, False, False, 0)
