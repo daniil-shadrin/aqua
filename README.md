@@ -27,8 +27,11 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
   кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Glass, Shadows, Accent.
-- **Стекло (Liquid Glass)**: слой поверх Blur (`aqua glass on|off` или тумблер Glass в Settings) —
-  бар, панель и уведомления становятся прозрачнее, кромка светлее; отключается при Blur/Transparency/Power.
+- **Blur**: backdrop-размытие (`aqua blur on|off` или тумблер Blur в Settings) — только размывает фон
+  за баром, панелью, fuzzel и Alacritty; не включает и не выключает Glass.
+- **Стекло (Liquid Glass)**: отдельный слой (`aqua glass on|off` или тумблер Glass в Settings) —
+  бар, панель и уведомления становятся прозрачнее, кромка светлее. Не зависит от Blur: можно включить
+  стекло без размытия или размытие без стекла; отключается при Transparency off / Power saving.
 - **Окно часов**: наведение на часы в центре бара — окно с текущим временем, датой и календарём; месяцы
   листаются стрелками ‹ › с плавной каруселью или свайпом/скроллом двумя пальцами; при наведении на день —
   номер недели, дата и день года.

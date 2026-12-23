@@ -10,10 +10,10 @@ Usage:
   aqua reload                 перечитать текущую тему
   aqua gen-wallpaper [theme]  перегенерировать обои
   aqua blur [on|off|toggle|status]  размытие (niri background-effect) вкл/выкл
-  aqua glass [on|off|toggle|status] «жидкое стекло»: прозрачные фоны + блик на кромке
+  aqua glass [on|off|toggle|status] «жидкое стекло»: прозрачные фоны + блик на кромке (независимо от blur)
   aqua shadows [on|off|toggle|status] тени окон/слоёв и бара вкл/выкл
   aqua power [on|off|toggle|status] режим энергосбережения (гасит blur, glass, shadows)
-  aqua transparency [on|off|toggle|status] прозрачность (off = непрозрачные фоны, blur без эффекта)
+  aqua transparency [on|off|toggle|status] прозрачность (off = непрозрачные фоны; blur/glass выключены; при переключении blur и glass сбрасываются в off)
   aqua accent [#RRGGBB|auto|status] акцентный цвет (auto — акцент темы по умолчанию)
   aqua night [on|off|toggle|status] режим чтения (sunsetr: плавное тёплое включение/выключение)
   aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
@@ -72,13 +72,15 @@ def opaque(v):
 
 
 def effective(st):
-    """Действующие режимы: power saver гасит blur/shadows/glass/прозрачность; glass живёт только при
-    blur; transparency=off убирает прозрачность (непрозрачные фоны, без blur-эффектов)."""
+    """Действующие режимы: power saver гасит blur/shadows/glass/прозрачность;
+    transparency=off убирает прозрачность (непрозрачные фоны, без blur/glass-эффектов).
+    Blur и Glass независимы: blur — backdrop-размытие, glass — отдельный слой
+    (более прозрачный фон + светлая кромка); glass не требует blur."""
     power = st.get("power", "off") == "on"
     transparency = st.get("transparency", "on") == "on" and not power
     blur = st.get("blur", "on") == "on" and not power and transparency
     shadows = st.get("shadows", "on") == "on" and not power
-    glass = st.get("glass", "on") == "on" and blur
+    glass = st.get("glass", "on") == "on" and not power and transparency
     return blur, glass, shadows, power, transparency
 WALLPAPERS = HOME / ".local/share/wallpapers"
 
@@ -925,10 +927,12 @@ def main(argv):
             arg = "off" if st.get(cmd, default) == "on" else "on"
         if arg in ("on", "off"):
             changes = {cmd: arg}
-            # прозрачность и blur не связаны автоматически: при любом переключении transparency
-            # blur сбрасывается в off, чтобы при включении прозрачности blur не включался сам
+            # transparency управляет прозрачностью в целом: при любом переключении
+            # blur и glass сбрасываются в off, чтобы при включении прозрачности
+            # эффекты не включались сами (blur и glass независимы друг от друга)
             if cmd == "transparency":
                 changes["blur"] = "off"
+                changes["glass"] = "off"
             save_settings(changes, notify_text=f"{labels[cmd]} {arg}")
             print(f"{cmd}: {arg}")
         else:

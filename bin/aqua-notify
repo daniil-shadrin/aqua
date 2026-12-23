@@ -114,7 +114,8 @@ def effective(st):
     power = st.get("power", "off") == "on"
     transparency = st.get("transparency", "on") == "on" and not power
     blur = st.get("blur", "on") == "on" and not power and transparency
-    glass = st.get("glass", "on") == "on" and blur
+    # Glass и Blur независимы (как в движке и апплете)
+    glass = st.get("glass", "on") == "on" and not power and transparency
     return blur, glass, power, transparency
 
 

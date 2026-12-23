@@ -7,7 +7,7 @@
     hover-expandable settings list (Blur, Shadows) at the bottom;
   * Night mode = sunsetr (smooth warm filter), Power saving = blur+shadows+glass off,
     Bluetooth button: click = power toggle, hover = devices list (connect / disconnect);
-  * Blur / Shadows toggles call `aqua blur|shadows on|off`.
+  * Blur / Glass / Shadows toggles call `aqua blur|glass|shadows on|off` (Blur и Glass независимы).
 
 Interaction: ONE input window for the whole popover (the panel EventBox). All buttons/rows/toggles
 are plain CSS boxes; pointer position is hit-tested manually in the motion handler (no nested
@@ -122,7 +122,8 @@ def effective(st):
     transparency = st.get("transparency", "on") == "on" and not power   # энергосбережение — без прозрачности
     blur = st.get("blur", "on") == "on" and not power and transparency
     shadows = st.get("shadows", "on") == "on" and not power
-    glass = st.get("glass", "on") == "on" and blur
+    # Glass и Blur независимы: glass — отдельный слой (фон/кромка), blur — backdrop-размытие
+    glass = st.get("glass", "on") == "on" and not power and transparency
     return blur, glass, shadows, power, transparency
 
 
@@ -1996,7 +1997,7 @@ class Indicator:
         self.settings_content = content
         r1 = self._toggle_row("Transparency", "transparency", self.on_transparency_toggle)
         r2 = self._toggle_row("Blur", "blur", lambda on: self.set_setting("blur", on))
-        r_glass = self._toggle_row("Glass", "glass", self.on_glass_toggle)
+        r_glass = self._toggle_row("Glass", "glass", lambda on: self.set_setting("glass", on))
         # Blur + Glass живут в клип-контейнере (GtkScrolledWindow без скроллбаров, сквозной для указателя):
         # при выключенной Transparency строки скрыты, при включении «выезжают» из-под Transparency
         self.blur_row = r2
@@ -2243,7 +2244,7 @@ class Indicator:
         return False
 
     def _sync_blur_row(self):
-        """Мгновенно привести видимость строки Blur к действующей прозрачности (без анимации)."""
+        """Мгновенно привести видимость строк Blur/Glass к действующей прозрачности (без анимации)."""
         _, _, _, _, on = effective(self.settings)
         if self._blur_src:
             GLib.source_remove(self._blur_src)
@@ -2256,14 +2257,6 @@ class Indicator:
             self.blur_clip.set_size_request(-1, 0)
             self.blur_clip.hide()
 
-    def on_glass_toggle(self, on):
-        if on and not self.toggles["blur"]["on"]:
-            # стекло живёт только поверх blur-слоя
-            log("glass locked by blur")
-            self.set_toggle("glass", False)
-            return
-        self.set_setting("glass", on)
-
     def on_transparency_toggle(self, on):
         if on and self.settings.get("power", "off") == "on":
             # при включённом энергосбережении прозрачность принудительно выключена
@@ -2271,8 +2264,10 @@ class Indicator:
             self.set_toggle("transparency", False)
             return
         self.set_setting("transparency", on)
-        self.set_toggle("blur", False)   # движок сбрасывает blur=off при любом переключении
-        # строка Blur выезжает из-под Transparency / уезжает обратно
+        # движок сбрасывает blur и glass в off при любом переключении transparency
+        self.set_toggle("blur", False)
+        self.set_toggle("glass", False)
+        # строки Blur/Glass выезжают из-под Transparency / уезжают обратно
         self._animate_blur(on)
 
     def _animate_blur(self, show):
@@ -2585,7 +2580,7 @@ class Indicator:
         # кнопки
         self._update_buttons(st, d.get("night", False), d.get("bt_on", False))
 
-        # переключатели настроек (слои: power → transparency → blur → glass)
+        # переключатели настроек (power → transparency; blur и glass независимы)
         blur_on, glass_on, shadows_on, _, transparency_on = effective(st)
         if transparency_on != self._tr_eff:
             self._tr_eff = transparency_on
