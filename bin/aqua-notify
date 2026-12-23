@@ -164,6 +164,23 @@ def design():
     if not transparency:
         bg = opaque_hex(bg)
         border = t.get("mk_border", "#ffffff24")
+        # композит кромки над непрозрачным фоном (без альфы на скруглённых углах)
+        def _flat(fg_col, bg_hex):
+            try:
+                fh = str(fg_col).strip().lstrip("#")
+                fa_ = int(fh[6:8], 16) / 255.0 if len(fh) >= 8 else 1.0
+                fr, fg_, fb = int(fh[0:2], 16), int(fh[2:4], 16), int(fh[4:6], 16)
+                bh = str(bg_hex).strip().lstrip("#")
+                br, bg_, bb = int(bh[0:2], 16), int(bh[2:4], 16), int(bh[4:6], 16)
+                return "#%02X%02X%02X" % (round(fr * fa_ + br * (1 - fa_)),
+                                           round(fg_ * fa_ + bg_ * (1 - fa_)),
+                                           round(fb * fa_ + bb * (1 - fa_)))
+            except Exception:
+                return fg_col
+        border = _flat(border, bg)
+        t = dict(t)
+        t["mk_low_border"] = _flat(t.get("mk_low_border", "#ffffff14"), bg)
+        t["mk_crit_border"] = _flat(t.get("mk_crit_border", "#f07167ff"), bg)
     else:
         border = t.get("mk_border_glass", t.get("mk_border", "#ffffff24")) if glass else t.get("mk_border", "#ffffff24")
     pv, ph = _pair(t.get("mk_padding", "14,16"), (14, 16))

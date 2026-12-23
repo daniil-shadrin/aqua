@@ -71,6 +71,18 @@ def opaque(v):
     return re.sub(r"#([0-9a-fA-F]{6})[0-9a-fA-F]{2}\b", r"#\1ff", v)
 
 
+def flatten_hex(fg, bg):
+    """Смешать полупрозрачный fg с фоном bg (первый hex в строке) → непрозрачный #rrggbb."""
+    mf = re.match(r"#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$", str(fg).strip())
+    mb = re.search(r"#([0-9a-fA-F]{6})", str(bg))
+    if not mf or not mb:
+        return fg
+    fr, fg_, fb = hex2rgb("#" + mf.group(1))
+    a = int(mf.group(2) or "ff", 16) / 255.0
+    br, bg_, bb = hex2rgb("#" + mb.group(1))
+    return rgb2hex((fr * a + br * (1 - a), fg_ * a + bg_ * (1 - a), fb * a + bb * (1 - a)))
+
+
 def effective(st):
     """Действующие режимы: power saver гасит blur/shadows/glass/прозрачность;
     transparency=off убирает прозрачность (непрозрачные фоны, без blur/glass-эффектов).
@@ -314,12 +326,13 @@ def _derive_wall_tokens(d, acc, acc_default=None):
 
 def tokens(theme):
     d = dict(theme)
+    st = read_settings()
+    blur_on, glass_on, shadows_on, _, transparency = effective(st)
     bg = d.get("term_bg", "#000000")
     for k in ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"):
         base = d.get(f"ansi_{k}", "#888888")
         d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
     d["sw_image"] = str(wallpaper_path(theme["name"]))
-    st = read_settings()
     acc = str(st.get("accent", "")).strip()
     if re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
         # акцент из настроек: пересчитываем все акцент-зависимые токены от базового accent темы
@@ -369,11 +382,14 @@ def tokens(theme):
     acc_default = theme.get("accent", "#0A84FF")
     acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else acc_default
 
-    # Активный воркспейс, выбор в fuzzel и активная граница окна — полупрозрачный акцент.
-    alpha = "99"                       # ~60% непрозрачности
+    # Активный воркспейс, выбор в fuzzel и активная граница окна — полупрозрачный акцент
+    # (в непрозрачном режиме transparency=off — полностью непрозрачный).
+    a_int = 0x99 if transparency else 0xff
+    alpha = f"{a_int:02x}"
+    alpha_f = a_int / 255.0
     def tinted_fg(hex6):
         """Контрастный текст поверх акцента с альфой на фоне hex6."""
-        return contrast_hex(mix(acc_eff, hex6, 1.0 - int(alpha, 16) / 255.0))
+        return contrast_hex(mix(acc_eff, hex6, 1.0 - alpha_f))
     ws_base = str(d.get("paper", "#FFFFFF"))[:7]
     sel_fg = tinted_fg(ws_base)
     d["ws_active_bg"] = acc_eff + alpha
@@ -385,19 +401,19 @@ def tokens(theme):
     d["fz_selection_match"] = fz_sel_fg + "ff"
     for k in ("niri_border_active", "niri_tab_active"):
         if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get(k, ""))):
-            d[k] = d[k] + alpha
+            if transparency:
+                d[k] = d[k] + alpha
     # GTK3 CSS не понимает #rrggbbaa — для gtk.css отдаём rgba()
     for k in ("gtk_accent_bg", "border_active"):
         v = str(d.get(k, ""))
-        if re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", v) and transparency:
             r, g, b = hex2rgb(v)
-            d[k] = f"rgba({r},{g},{b},0.6)"
+            d[k] = f"rgba({r},{g},{b},{alpha_f:g})"
     fz_fg = ensure_contrast(acc_eff, d.get("fz_bg", "#26272bff"), 3.5)
     d["fz_prompt_color"] = fz_fg + "ff"
     d["fz_match"] = fz_fg + "ff"
 
     _derive_wall_tokens(d, acc_eff, acc_default)
-    blur_on, glass_on, shadows_on, _, transparency = effective(st)
     if not transparency:
         # непрозрачный режим: фоны и терминал — полностью непрозрачные
         d["bar_bg"] = opaque(d.get("bar_bg", "#26272bff"))
@@ -414,6 +430,13 @@ def tokens(theme):
         for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border"):
             if theme.get(k + "_glass"):
                 d[k] = theme[k + "_glass"]
+    # кромка waybar всегда непрозрачная (скомпозичена с фоном): полупрозрачный border
+    # на скруглённых углах GTK даёт грязные пятна/неровную дугу
+    d["bar_border"] = flatten_hex(d.get("bar_border", ""), d.get("bar_bg", "#000000"))
+    if not transparency:
+        # непрозрачный режим: кромки остальных слоёв тоже без альфы
+        for bk, bgk in (("fz_border", "fz_bg"), ("mk_border", "mk_bg")):
+            d[bk] = flatten_hex(d.get(bk, ""), d.get(bgk, "#000000"))
     # тени: выключены — гасим тень бара и блок shadow в layout niri
     if shadows_on:
         d["niri_shadow_block"] = (
@@ -513,27 +536,40 @@ def write_state(**kw):
 
 # -------------------------------------------------------------------- niri ---
 def effects_block(vars_):
-    """Глобальный blur{}, скругление окон и тени слоёв (waybar-панели, лаунчер, контрол-центр).
-    Уведомления (aqua-notify) намеренно без backdrop-blur: его прямоугольник просвечивал бы в зазорах
-    и скруглениях между карточками; тени/скругление для них остаются."""
+    """Глобальный blur{}, скругление окон и тени слоёв (waybar, лаунчер, уведомления, панель, часы).
+    geometry-corner-radius для слоёв задаётся всегда (не зависит от shadows), иначе при
+    shadows=off/blur=on размытие и углы слоёв квадратные, а у waybar артефакты на углах.
+    Уведомления (aqua-notify) без backdrop-blur: его прямоугольник просвечивал бы в зазорах."""
     st = read_settings()
     blur_on, _, shadows_on, _, _ = effective(st)
     shadow = vars_.get("shadow_cool", "#00000047")
 
-    def layer_shadow(ns, radius, softness, spread, y):
-        return f"""layer-rule {{
-    match namespace="{ns}"
-
-    shadow {{
+    def layer_rule(ns, radius, shadow_vals=None, blur_xray=None):
+        parts = [f'layer-rule {{\n    match namespace="{ns}"']
+        if shadows_on and shadow_vals:
+            soft, spread, y = shadow_vals
+            parts.append(f"""    shadow {{
         on
-        softness {softness}
+        softness {soft}
         spread {spread}
         offset x=0 y={y}
         color "{shadow}"
-    }}
-    geometry-corner-radius {radius}
-}}"""
+    }}""")
+        if blur_on and blur_xray is not None:
+            xr = "\n        xray false" if blur_xray else ""
+            parts.append(f"""    background-effect {{
+        blur true{xr}
+    }}""")
+        parts.append(f"    geometry-corner-radius {radius}")
+        return "\n\n".join(parts) + "\n}"
 
+    rules = [
+        layer_rule("^waybar$", vars_.get("bar_radius", "16"), None, False),
+        layer_rule("^launcher$", vars_.get("fz_radius", "22"), (34, 6, 18), True),
+        layer_rule("^aqua-notify$", vars_.get("mk_radius", "20"), (26, 6, 12), None),
+        layer_rule("^aqua-cc$", vars_.get("niri_radius", "16"), (40, 8, 14), True),
+        layer_rule("^aqua-clock-pop$", vars_.get("niri_radius", "16"), (40, 8, 14), True),
+    ]
     base_parts = [
         f"""overview {{
     backdrop-color "{vars_.get("niri_bg", "#0a0d1a")}"
@@ -542,27 +578,10 @@ def effects_block(vars_):
     geometry-corner-radius {vars_.get("niri_radius", "22")}
     clip-to-geometry true
 }}""",
-    ]
-    if shadows_on:
-        base_parts += [
-            layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
-            layer_shadow("^aqua-notify$", vars_.get("mk_radius", "20"), 26, 6, 12),
-            layer_shadow("^aqua-cc$", vars_.get("niri_radius", "16"), 40, 8, 14),
-            layer_shadow("^aqua-clock-pop$", vars_.get("niri_radius", "16"), 40, 8, 14),
-        ]
+    ] + rules
     base = "\n\n".join(base_parts)
     if not blur_on:
         return "blur {\n    off\n}\n\n" + base
-
-    def blur_rule(ns, xray_false=True):
-        xr = "\n        xray false" if xray_false else ""
-        return f"""layer-rule {{
-    match namespace="{ns}"
-
-    background-effect {{
-        blur true{xr}
-    }}
-}}"""
 
     return f"""blur {{
     passes {st['blur_passes']}
@@ -570,14 +589,6 @@ def effects_block(vars_):
     noise {st['blur_noise']}
     saturation {st['blur_saturation']}
 }}
-
-{blur_rule('^waybar$', False)}
-
-{blur_rule('^launcher$')}
-
-{blur_rule('^aqua-cc$')}
-
-{blur_rule('^aqua-clock-pop$')}
 
 window-rule {{
     match app-id="^Alacritty$"

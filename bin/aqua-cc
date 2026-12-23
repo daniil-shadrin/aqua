@@ -161,17 +161,41 @@ def mix_hex(a, b, t):
     return "#%02X%02X%02X" % tuple(out)
 
 
+def _luminance(hx):
+    """Относительная яркость #rrggbb (WCAG)."""
+    hx = hexrgb(hx).lstrip("#")
+    def lin(v):
+        c = v / 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hx[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(a, b):
+    """WCAG-контраст между двумя #rrggbb."""
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def ensure_contrast(fg, bg, min_ratio=3.5):
+    """При необходимости подмешать к fg цвет с максимальным контрастом к bg."""
+    if contrast_ratio(fg, bg) >= min_ratio:
+        return fg
+    target = contrast_text(bg)
+    lo, hi = 0.0, 1.0
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        if contrast_ratio(mix_hex(fg, target, mid), bg) >= min_ratio:
+            hi = mid
+        else:
+            lo = mid
+    return mix_hex(fg, target, hi)
+
+
 def contrast_text(hexstr, dark="#1D1E20"):
     """Цвет текста поверх hexstr с максимальным контрастом (WCAG): белый или тёмный."""
-    def _lum(hx):
-        hx = hexrgb(hx).lstrip("#")
-        def lin(v):
-            c = v / 255.0
-            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-        r, g, b = (int(hx[i:i + 2], 16) for i in (0, 2, 4))
-        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    L = _lum(hexstr)
-    Ld = _lum(dark)
+    L = _luminance(hexstr)
+    Ld = _luminance(dark)
     white_contrast = 1.05 / (L + 0.05)
     dark_contrast = (L + 0.05) / (Ld + 0.05)
     return "#FFFFFF" if white_contrast >= dark_contrast else dark
@@ -691,9 +715,24 @@ def build_css(t, st):
         bg = t["mk_bg_blur"]
     else:
         bg = t.get("mk_bg", "#f4f4f4f2")
+    bg_base = hexrgb(bg)
     if not transparency:
         bg = rgba(bg, 1.0)  # непрозрачная панель
-    border = rgba(t.get("mk_border_glass", "#ffffffcc") if glass else t.get("mk_border", "#c8cbd2a6"))
+    border_raw = t.get("mk_border_glass", "#ffffffcc") if glass else t.get("mk_border", "#c8cbd2a6")
+    if not transparency:
+        hx = str(border_raw).strip().lstrip("#")
+        if len(hx) >= 6:
+            try:
+                fr, fg_, fb = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+                fa = int(hx[6:8], 16) / 255.0 if len(hx) >= 8 else 1.0
+                bh = bg_base.lstrip("#")
+                br, bg_, bb = int(bh[0:2], 16), int(bh[2:4], 16), int(bh[4:6], 16)
+                border_raw = "#%02X%02X%02X" % (round(fr * fa + br * (1 - fa)),
+                                                round(fg_ * fa + bg_ * (1 - fa)),
+                                                round(fb * fa + bb * (1 - fa)))
+            except Exception:
+                pass
+    border = rgba(border_raw)
     ink = hexrgb(t.get("ink", "#1d1e20"))
     sub = hexrgb(t.get("ink_secondary", "#6e6e73"))
     acc = hexrgb(t.get("accent", "#0075e8"))
@@ -711,8 +750,10 @@ def build_css(t, st):
     cap_bg = "rgba(255,255,255,0.08)" if dark else "rgba(255,255,255,0.80)"
     cap_hover = "rgba(255,255,255,0.15)" if dark else "rgba(255,255,255,1.0)"
     panel_rad = str(t.get("niri_radius", "16")).rstrip("px") + "px"
-    acc_a = rgba(acc, 0.60)
-    active_fg = contrast_text(mix_hex(acc, hexrgb(bg), 0.40))
+    a_alpha = 0.60 if transparency else 1.0
+    acc_a = rgba(acc, a_alpha)
+    active_fg = contrast_text(mix_hex(acc, bg_base, 1.0 - a_alpha))
+    net_fg = ensure_contrast(acc, bg_base, 3.5)
     today_fg = active_fg
     return f"""
 window {{ background: transparent; }}
@@ -746,7 +787,7 @@ entry selection {{ background: {acc_a}; color: {active_fg}; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
 .capsule {{ background: {cap_bg}; border: 2px solid {rgba(ink, 0.10)}; border-radius: 12px;
             padding: 8px 12px; transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
-.capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.60)}; }}
+.capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, a_alpha)}; }}
 .clk-time {{ color: {ink}; font-size: 26px; font-weight: 700; }}
 .clk-date {{ color: {sub}; font-size: 11.5px; font-weight: 500; }}
 .hdiv {{ background: {rgba(ink, 0.08)}; min-height: 1px; }}
@@ -764,7 +805,7 @@ entry selection {{ background: {acc_a}; color: {active_fg}; }}
 .netrow {{ border-radius: 10px; padding: 6px 8px; transition: background {CSS_MS}ms ease-out; }}
 .netrow.hover {{ background: {hover_bg}; }}
 .netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color {CSS_MS}ms ease-out; }}
-.netrow.active .title {{ color: {acc_a}; }}
+.netrow.active .title {{ color: {net_fg}; font-weight: 600; }}
 .netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .vol-lbl {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .vol-num {{ color: {ink}; font-size: 12px; font-weight: 600; }}
@@ -2025,7 +2066,7 @@ class Indicator:
         self.blur_clip.set_size_request(-1, 0)
         self.blur_clip.add(self.blur_rows_box)
         self.blur_clip.connect("map-event", lambda *_: (GLib.idle_add(self._blur_pass_through), False)[1])
-        r3 = self._toggle_row("Shadows", "shadows", lambda on: self.set_setting("shadows", on))
+        r3 = self._toggle_row("Shadows", "shadows", self.on_shadows_toggle)
         r4 = self._accent_row()
         content.pack_start(r1, False, False, 0)
         content.pack_start(self.blur_clip, False, False, 0)
@@ -2268,6 +2309,13 @@ class Indicator:
         else:
             self.blur_clip.set_size_request(-1, 0)
             self.blur_clip.hide()
+
+    def on_shadows_toggle(self, on):
+        if on and self.settings.get("power", "off") == "on":
+            log("shadows locked by power saving")
+            self.set_toggle("shadows", False)
+            return
+        self.set_setting("shadows", on)
 
     def on_transparency_toggle(self, on):
         if on and self.settings.get("power", "off") == "on":
