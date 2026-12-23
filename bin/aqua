@@ -200,8 +200,13 @@ def _derive_wall_tokens(d, acc):
     hh, ll, ss = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
     h = hh * 360.0
     dark = d.get("name") == "dark"
+    if ss < 0.05:
+        # серый/чёрный/белый акцент — нейтральные обои без паразитного оттенка
+        ss, h = 0.0, 0.0
 
     def cl(v, lo, hi):
+        if ss == 0.0:
+            return 0.0
         return max(lo, min(hi, v))
 
     spec = d.get("wall_stops") or ""
@@ -648,7 +653,7 @@ def gen_wallpaper(theme, force=False):
         arr = arr + rng.normal(0, grain, (H, W, 1))
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(path)
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(path, compress_level=3)
     sig_file.write_text(sig)
     return path
 

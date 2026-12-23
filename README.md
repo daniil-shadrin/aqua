@@ -21,7 +21,7 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
 - **Тема**: пилюля-солнце/луна в баре или `aqua toggle`, `aqua apply light|dark`.
   Системная схема для приложений (Firefox, порталы, libadwaita) переключается вместе с темой.
 - **Акцент**: `aqua accent #RRGGBB` (или строка Accent в Settings) перекрашивает UI и обои — их палитра
-  (градиент, засветки, ленты) строится от акцентного цвета; композиция обоев сохраняется.
+  (градиент, засветки, ленты) строится от акцентного цвета в его гамме; композиция сохраняется.
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
   кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Shadows, Accent.
