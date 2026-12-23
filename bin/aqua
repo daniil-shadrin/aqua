@@ -290,6 +290,23 @@ def _derive_wall_tokens(d, acc, acc_default=None):
                 out.append(sp)
         d["wall_ribbons"] = ";".join(out)
 
+    espec = d.get("wall_edge") or ""
+    if espec:
+        parts = espec.split(",")
+        if len(parts) >= 3:
+            for i in range(2, len(parts)):
+                parts[i] = _shift_hex(parts[i], delta, achromatic)
+            d["wall_edge"] = ",".join(parts)
+
+    easpec = d.get("wall_edge_achrom") or ""
+    if easpec:
+        eparts = easpec.split(",")
+        if len(eparts) >= 3:
+            for i in range(2, len(eparts)):
+                eparts[i] = _shift_hex(eparts[i], delta, achromatic)
+            if achromatic:
+                d["wall_edge"] = ",".join(eparts)
+
     nb = d.get("niri_bg")
     if nb:
         d["niri_bg"] = _shift_hex(nb, delta, achromatic)
@@ -354,7 +371,7 @@ def tokens(theme):
 
     # Активный воркспейс и выбор в fuzzel — акцентный цвет, текст/подсветка контрастные.
     sel_fg = contrast_hex(acc_eff)
-    d["ws_active_bg"] = acc_eff
+    d["ws_active_bg"] = acc_eff + "b3"   # плашка текущего воркспейса — полупрозрачный акцент (70%)
     d["ws_active_color"] = sel_fg
     d["fz_selection"] = acc_eff + "ff"
     d["fz_selection_text"] = sel_fg + "ff"
@@ -605,7 +622,7 @@ def wallpaper_path(theme_name):
 
 def wall_sig(theme):
     import hashlib
-    keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_ribbons", "wall_blur", "wall_grain", "wall_seed")
+    keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_ribbons", "wall_edge", "wall_edge_achrom", "wall_blur", "wall_grain", "wall_seed")
     return hashlib.sha1("|".join(theme.get(k, "") for k in keys).encode()).hexdigest()[:16]
 
 
@@ -672,6 +689,28 @@ def gen_wallpaper(theme, force=False):
                 dy = ((dy + 0.5) % 1.0) - 0.5
             mask = np.exp(-((dy / thick) ** 2)) * strength
             base = base * (1 - mask[..., None]) + np.array(col, dtype=np.float32) * mask[..., None]
+
+    edge_spec = theme.get("wall_edge") or ""
+    if edge_spec:
+        # мягкий градиент у верхнего и нижнего края: симметричен по вертикали (верх == низ)
+        # и по горизонтали (зеркально слева/справа); рисуется под лентами, затухает экспонентой
+        # (height — масштаб затухания, strength — сила у самого края):
+        # height, strength, color_center[, color_mid, ..., color_edges]
+        eparts = edge_spec.split(",")
+        eh, es = float(eparts[0]), float(eparts[1])
+        cols = [np.array(hex2rgb(c), dtype=np.float32) for c in eparts[2:] if c]
+        if len(cols) >= 2:
+            pos = np.linspace(0.0, 1.0, len(cols), dtype=np.float32)
+            t = (2.0 * np.abs(x[0] - 0.5)).astype(np.float32)
+            ecol = np.stack([np.interp(t, pos, np.array([c[ch] for c in cols])).astype(np.float32)
+                             for ch in range(3)], axis=-1)[None, :, :]
+        elif cols:
+            ecol = cols[0]
+        else:
+            ecol = np.zeros(3, dtype=np.float32)
+        ed = np.minimum(y, 1.0 - y)
+        em = (es * np.exp(-ed / max(eh, 1e-4)))[..., None].astype(np.float32)
+        base = base * (1.0 - em) + ecol * em
 
     blur = float(theme.get("wall_blur", "0"))
     if blur > 0 and seamless:
