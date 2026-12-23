@@ -20,12 +20,15 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
 
 - **Тема**: пилюля-солнце/луна в баре или `aqua toggle`, `aqua apply light|dark`.
   Системная схема для приложений (Firefox, порталы, libadwaita) переключается вместе с темой.
-- **Акцент**: `aqua accent #RRGGBB` (или строка Accent в Settings) перекрашивает UI и обои — их палитра
-  (градиент, засветки, ленты) строится от акцентного цвета в его гамме; композиция сохраняется.
+- **Акцент**: `aqua accent #RRGGBB` (или строка Accent в Settings) перекрашивает UI и обои — палитра
+  обоев (градиент, засветки, ленты) поворачивается по оттенку акцента, сохраняя исходный рисунок,
+  насыщенность и геометрию; пустое поле Accent возвращает стандартный синий, `aqua accent auto` — авто.
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
   кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Shadows, Accent.
-- **Окно часов**: наведение на часы в центре бара — окно с текущим временем, датой и календарём; месяцы листаются стрелками ‹ › с плавной каруселью.
+- **Окно часов**: наведение на часы в центре бара — окно с текущим временем, датой и календарём; месяцы
+  листаются стрелками ‹ › с плавной каруселью или свайпом/скроллом двумя пальцами; при наведении на день —
+  номер недели, дата и день года.
 - **Команды**: `aqua blur|shadows|transparency|glass|power|night on|off|toggle|status`,
   `aqua accent #RRGGBB|auto|status`, `aqua setting blur_passes|blur_offset|blur_noise|blur_saturation N`.
 

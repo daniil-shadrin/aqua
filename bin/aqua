@@ -185,86 +185,76 @@ def mix(a, b, t):
     return rgb2hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
 
 
-def _hsl_hex(h, s, l):
+def _shift_hex(col, delta, achromatic=False):
+    """Повернуть оттенок hex-цвета на delta градусов, сохранив насыщенность и светлоту.
+    achromatic=True → нейтральный серый той же светлоты."""
     import colorsys
-    r, g, b = colorsys.hls_to_rgb((h % 360) / 360.0, max(0.0, min(1.0, l)), max(0.0, min(1.0, s)))
-    return "#%02X%02X%02X" % (round(r * 255), round(g * 255), round(b * 255))
+    m = re.fullmatch(r"#([0-9a-fA-F]{6})", col.strip())
+    if not m:
+        return col
+    hx = m.group(1)
+    r, g, b = (int(hx[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    if achromatic:
+        h2, s2 = 0.0, 0.0
+    else:
+        h2, s2 = ((h * 360.0 + delta) % 360.0) / 360.0, s
+    r2, g2, b2 = colorsys.hls_to_rgb(h2, l, s2)
+    return "#%02X%02X%02X" % (round(r2 * 255), round(g2 * 255), round(b2 * 255))
 
 
-def _derive_wall_tokens(d, acc):
-    """Палитра обоев из акцентного цвета: геометрия/стиль/сила лент сохраняются, меняются цвета.
-    Узкий аналогичный диапазон вокруг акцента (±10°) и умеренная насыщенность (наследуется от
-    акцента) — без ухода в чужие/кислотные цвета; светлая тема — пастель, тёмная — глубокий фон."""
+def _derive_wall_tokens(d, acc, acc_default=None):
+    """Обои рисуются ровно как в исходной теме (та же геометрия, насыщенность и светлота
+    всех цветов wall_*); меняются только оттенки — поворот всей палитры на разницу между
+    выбранным акцентом и дефолтным акцентом темы. accent == дефолт → оригинальные обои;
+    серый/чёрный/белый акцент → нейтральная ч/б версия."""
     import colorsys
     r, g, b = hex2rgb(acc)
     hh, ll, ss = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
-    h = hh * 360.0
-    dark = d.get("name") == "dark"
-    if ss < 0.05:
-        # серый/чёрный/белый акцент — нейтральные обои без паразитного оттенка
-        ss, h = 0.0, 0.0
-
-    def cl(v, lo, hi):
-        if ss == 0.0:
-            return 0.0
-        return max(lo, min(hi, v))
+    h_acc = hh * 360.0
+    if acc_default:
+        r, g, b = hex2rgb(acc_default)
+        h_def = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)[0] * 360.0
+    else:
+        h_def = h_acc
+    delta = h_acc - h_def
+    achromatic = ss < 0.05
 
     spec = d.get("wall_stops") or ""
     if spec:
-        items = [it.split(":")[0] for it in spec.split(",") if ":" in it]
-        n = len(items)
-        cols = []
-        for i, pos in enumerate(items):
-            t = 0.0 if n == 1 else i / (n - 1)
-            if dark:
-                sat = cl(ss * 0.40 + 0.06, 0.08, 0.42)
-                cols.append(f"{pos}:{_hsl_hex(h + 3.0 * t, sat, 0.055 + 0.055 * t)}")
+        out = []
+        for it in spec.split(","):
+            if ":" in it:
+                pos, col = it.split(":", 1)
+                out.append(pos + ":" + _shift_hex(col, delta, achromatic))
             else:
-                sat = cl(ss * 0.22 + 0.04, 0.05, 0.26)
-                cols.append(f"{pos}:{_hsl_hex(h + 2.0 * t, sat, 0.955 - 0.060 * t)}")
-        d["wall_stops"] = ",".join(cols)
+                out.append(it)
+        d["wall_stops"] = ",".join(out)
 
     for k in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
         gspec = d.get(k) or ""
         parts = gspec.split(",")
         if len(parts) >= 6:
-            if dark:
-                col = _hsl_hex(h + 4.0, cl(ss * 0.45 + 0.08, 0.15, 0.45), 0.30)
-            else:
-                col = _hsl_hex(h + 4.0, cl(ss * 0.18 + 0.03, 0.03, 0.22), 0.985)
-            d[k] = ",".join(parts[:5]) + "," + col
+            parts[-1] = _shift_hex(parts[-1], delta, achromatic)
+            d[k] = ",".join(parts)
 
     rspec = d.get("wall_ribbons") or ""
     if rspec:
-        if dark:
-            offs = (-8.0, -4.0, 0.0, 4.0, 8.0)
-            lums = (0.50, 0.53, 0.56, 0.58, 0.61)
-            sat = cl(ss * 0.55 + 0.12, 0.18, 0.62)
-        else:
-            offs = (-10.0, -5.0, 0.0, 5.0, 10.0)
-            lums = (0.80, 0.76, 0.78, 0.74, 0.76)
-            sat = cl(ss * 0.55 + 0.10, 0.16, 0.58)
-        specs = [x for x in rspec.split(";") if x]
-        n = len(specs)
         out = []
-        for i, sp in enumerate(specs):
-            parts = sp.split(",")
-            if len(parts) < 7:
-                out.append(sp)
+        for sp in rspec.split(";"):
+            if not sp:
                 continue
-            if i < len(offs):
-                off, lum = offs[i], lums[i]
+            parts = sp.split(",")
+            if len(parts) >= 7:
+                parts[-1] = _shift_hex(parts[-1], delta, achromatic)
+                out.append(",".join(parts))
             else:
-                t = i / max(1, n - 1)
-                off = offs[0] + (offs[-1] - offs[0]) * t
-                lum = lums[1] + (lums[-1] - lums[1]) * t
-            out.append(",".join(parts[:6]) + "," + _hsl_hex(h + off, sat, lum))
+                out.append(sp)
         d["wall_ribbons"] = ";".join(out)
 
-    if dark:
-        d["niri_bg"] = _hsl_hex(h, cl(ss * 0.40 + 0.06, 0.08, 0.42), 0.045)
-    else:
-        d["niri_bg"] = _hsl_hex(h, cl(ss * 0.22 + 0.04, 0.04, 0.24), 0.925)
+    nb = d.get("niri_bg")
+    if nb:
+        d["niri_bg"] = _shift_hex(nb, delta, achromatic)
 
 
 def tokens(theme):
@@ -321,8 +311,9 @@ def tokens(theme):
                 v = follow(d[k])
                 if v:
                     d[k] = v
-    acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else theme.get("accent", "#0A84FF")
-    _derive_wall_tokens(d, acc_eff)
+    acc_default = theme.get("accent", "#0A84FF")
+    acc_eff = acc if re.fullmatch(r"#[0-9a-fA-F]{6}", acc) else acc_default
+    _derive_wall_tokens(d, acc_eff, acc_default)
     blur_on, glass_on, shadows_on, _, transparency = effective(st)
     if not transparency:
         # непрозрачный режим: фоны и терминал — полностью непрозрачные
@@ -473,8 +464,8 @@ def effects_block(vars_):
         base_parts += [
             layer_shadow("^launcher$", vars_.get("fz_radius", "22"), 34, 6, 18),
             layer_shadow("^notifications$", vars_.get("mk_radius", "20"), 26, 6, 12),
-            layer_shadow("^aqua-cc$", "26", 40, 8, 14),
-            layer_shadow("^aqua-clock-pop$", "26", 40, 8, 14),
+            layer_shadow("^aqua-cc$", vars_.get("niri_radius", "16"), 40, 8, 14),
+            layer_shadow("^aqua-clock-pop$", vars_.get("niri_radius", "16"), 40, 8, 14),
         ]
     base = "\n\n".join(base_parts)
     if not blur_on:
