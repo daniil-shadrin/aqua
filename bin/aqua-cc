@@ -105,7 +105,8 @@ def read_settings():
         mt = None
     if _SET_CACHE["mtime"] == mt and _SET_CACHE["data"] is not None:
         return dict(_SET_CACHE["data"])
-    d = {"blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off"}
+    d = {"blur": "on", "glass": "on", "shadows": "on", "transparency": "on", "power": "off",
+         "wall_palette": "mono"}
     if mt is not None:
         for line in p.read_text().splitlines():
             line = line.strip()
@@ -2018,6 +2019,9 @@ class Indicator:
             self._accent_apply_default(entry)
         return False
 
+    def on_wall_palette_toggle(self, on):
+        self._engine("setting", "wall_palette", "multi" if on else "mono", after=1200)
+
     def on_accent_activate(self, entry):
         raw = entry.get_text().strip()
         if raw in ("", "#"):
@@ -2068,10 +2072,12 @@ class Indicator:
         self.blur_clip.connect("map-event", lambda *_: (GLib.idle_add(self._blur_pass_through), False)[1])
         r3 = self._toggle_row("Shadows", "shadows", self.on_shadows_toggle)
         r4 = self._accent_row()
+        r5 = self._toggle_row("Wall colors", "wall_palette", self.on_wall_palette_toggle)
         content.pack_start(r1, False, False, 0)
         content.pack_start(self.blur_clip, False, False, 0)
         content.pack_start(r3, False, False, 0)
         content.pack_start(r4, False, False, 0)
+        content.pack_start(r5, False, False, 0)
 
         # hit строк Blur/Glass ограничиваем видимой областью клип-контейнера
         for d in self.hits.get("main", []):
@@ -2650,6 +2656,7 @@ class Indicator:
         self.set_toggle("glass", glass_on)
         self.set_toggle("shadows", shadows_on)
         self.set_toggle("transparency", transparency_on)
+        self.set_toggle("wall_palette", str(st.get("wall_palette", "mono")).strip() == "multi")
 
         if self.view == "wifi":
             self._update_wifi_view(d, net)

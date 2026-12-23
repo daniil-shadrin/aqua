@@ -24,12 +24,14 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
   обоев (градиент, засветки, ленты) поворачивается по оттенку акцента, сохраняя исходный рисунок,
   насыщенность и геометрию; пустое поле Accent возвращает стандартный синий, `aqua accent auto` — авто.
   Активный воркспейс и выбранная строка fuzzel тоже красятся в акцент (текст подбирается по контрасту).
+  Отдельная строка Wall colors с тумблером переключает палитру обоев: выкл — оттенки акцента, вкл — разные цвета,
+  сгенерированные вокруг оттенка акцента (`aqua setting wall_palette mono|multi`).
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
-  кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Glass, Shadows, Accent.
+  кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Glass, Shadows, Accent, Wall colors.
 - **Blur**: backdrop-размытие (`aqua blur on|off` или тумблер Blur в Settings) — только размывает фон
   за баром, панелью, fuzzel и Alacritty; не включает и не выключает Glass.
-- **Стекло (Liquid Glass)**: отдельный слой (`aqua glass on|off` или тумблер Glass в Settings) —
+- **Стекло (glass)**: отдельный слой (`aqua glass on|off` или тумблер Glass в Settings) —
   бар, панель и уведомления становятся прозрачнее, кромка светлее. Не зависит от Blur: можно включить
   стекло без размытия или размытие без стекла; отключается при Transparency off / Power saving.
 - **Окно часов**: наведение на часы в центре бара — окно с текущим временем, датой и календарём; месяцы
@@ -39,7 +41,8 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
   (стекло, рамка 2px, радиус 20), плавное появление/скрытие прозрачностью (160 мс), действия по клику,
   таймауты и пауза при наведении; стекло/прозрачность следуют настройкам.
 - **Команды**: `aqua blur|shadows|transparency|glass|power|night on|off|toggle|status`,
-  `aqua accent #RRGGBB|auto|status`, `aqua setting blur_passes|blur_offset|blur_noise|blur_saturation N`.
+  `aqua accent #RRGGBB|auto|status`, `aqua setting wall_palette mono|multi`,
+  `aqua setting blur_passes|blur_offset|blur_noise|blur_saturation N`.
 
 ## Структура
 

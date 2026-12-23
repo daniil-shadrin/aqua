@@ -16,7 +16,7 @@ Usage:
   aqua transparency [on|off|toggle|status] прозрачность (off = непрозрачные фоны; blur/glass выключены; при переключении blur и glass сбрасываются в off)
   aqua accent [#RRGGBB|auto|status] акцентный цвет (auto — акцент темы по умолчанию)
   aqua night [on|off|toggle|status] режим чтения (sunsetr: плавное тёплое включение/выключение)
-  aqua setting <key> <value>  параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
+  aqua setting <key> <value>  wall_palette mono|multi; параметры размытия: blur_passes, blur_offset, blur_noise, blur_saturation
   aqua startup-wallpaper      автозапуск обоев (niri)
 
 Темы — ~/.config/aqua/themes/<name>.conf (key=value),
@@ -43,6 +43,7 @@ SETTINGS_DEFAULTS = {
     "transparency": "on",
     "power": "off",
     "accent": "",
+    "wall_palette": "mono",
     "blur_passes": "3",
     "blur_offset": "3.0",
     "blur_noise": "0.02",
@@ -253,11 +254,36 @@ def _shift_hex(col, delta, achromatic=False):
     return "#%02X%02X%02X" % (round(r2 * 255), round(g2 * 255), round(b2 * 255))
 
 
-def _derive_wall_tokens(d, acc, acc_default=None):
-    """Обои рисуются ровно как в исходной теме (та же геометрия, насыщенность и светлота
-    всех цветов wall_*); меняются только оттенки — поворот всей палитры на разницу между
-    выбранным акцентом и дефолтным акцентом темы. accent == дефолт → оригинальные обои;
-    серый/чёрный/белый акцент → нейтральная ч/б версия."""
+def _set_hue(col, hue_deg, achromatic=False):
+    """Задать hex-цвету оттенок hue_deg, сохранив светлоту и насыщенность."""
+    import colorsys
+    m = re.fullmatch(r"#([0-9a-fA-F]{6})", col.strip())
+    if not m:
+        return col
+    hx = m.group(1)
+    r, g, b = (int(hx[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    _, l, s = colorsys.rgb_to_hls(r, g, b)
+    h2 = 0.0 if achromatic else (hue_deg % 360.0) / 360.0
+    s2 = 0.0 if achromatic else s
+    r2, g2, b2 = colorsys.hls_to_rgb(h2, l, s2)
+    return "#%02X%02X%02X" % (round(r2 * 255), round(g2 * 255), round(b2 * 255))
+
+
+def _spread_hues(center, count, span):
+    """count оттенков равномерно вокруг center в диапазоне ±span/2."""
+    if count <= 1:
+        return [center % 360.0]
+    return [((center + ((i / (count - 1)) - 0.5) * span) % 360.0) for i in range(count)]
+
+
+def _derive_wall_tokens(d, acc, acc_default=None, multi=False):
+    """Рисунок обоев (геометрия, ширина/сила лент, засветки, блюр) — как в старом рецепте темы;
+    меняются только оттенки:
+    mono  — все цветные элементы получают оттенок акцента (его оттенки; серый/чёрный/белый
+            акцент → нейтральная ч/б версия), сохраняя светлоту/насыщенность токенов;
+    multi — цвета генерируются по акценту: ленты и край разводятся по разным оттенкам вокруг
+            акцентного (для ахроматичного акцента — вокруг акцента темы), сохраняя
+            исходные светлоту/насыщенность каждого токена."""
     import colorsys
     r, g, b = hex2rgb(acc)
     hh, ll, ss = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
@@ -267,8 +293,11 @@ def _derive_wall_tokens(d, acc, acc_default=None):
         h_def = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)[0] * 360.0
     else:
         h_def = h_acc
-    delta = h_acc - h_def
     achromatic = ss < 0.05
+    h_base = (h_acc if not achromatic else h_def) if multi else h_acc
+
+    def mono(col):
+        return _set_hue(col, h_acc, achromatic)
 
     spec = d.get("wall_stops") or ""
     if spec:
@@ -276,7 +305,7 @@ def _derive_wall_tokens(d, acc, acc_default=None):
         for it in spec.split(","):
             if ":" in it:
                 pos, col = it.split(":", 1)
-                out.append(pos + ":" + _shift_hex(col, delta, achromatic))
+                out.append(pos + ":" + mono(col))
             else:
                 out.append(it)
         d["wall_stops"] = ",".join(out)
@@ -285,43 +314,71 @@ def _derive_wall_tokens(d, acc, acc_default=None):
         gspec = d.get(k) or ""
         parts = gspec.split(",")
         if len(parts) >= 6:
-            parts[-1] = _shift_hex(parts[-1], delta, achromatic)
+            parts[-1] = _set_hue(parts[-1], h_base) if multi else mono(parts[-1])
             d[k] = ",".join(parts)
 
     rspec = d.get("wall_ribbons") or ""
     if rspec:
+        items = [sp.split(",") for sp in rspec.split(";") if sp]
+        hues = _spread_hues(h_base, len(items), 120.0) if multi else []
         out = []
-        for sp in rspec.split(";"):
-            if not sp:
-                continue
-            parts = sp.split(",")
+        for i, parts in enumerate(items):
             if len(parts) >= 7:
-                parts[-1] = _shift_hex(parts[-1], delta, achromatic)
+                parts[-1] = _set_hue(parts[-1], hues[i]) if multi else mono(parts[-1])
                 out.append(",".join(parts))
             else:
-                out.append(sp)
+                out.append(",".join(parts))
         d["wall_ribbons"] = ";".join(out)
+
+    mspec = d.get("wall_mesh") or ""
+    if mspec:
+        items = [sp.split(",") for sp in mspec.split(";") if sp]
+        hues = _spread_hues(h_base, len(items), 90.0) if multi else []
+        out = []
+        for i, parts in enumerate(items):
+            if len(parts) >= 6:
+                parts[-1] = _set_hue(parts[-1], hues[i]) if multi else mono(parts[-1])
+                out.append(",".join(parts))
+            else:
+                out.append(",".join(parts))
+        d["wall_mesh"] = ";".join(out)
+
+    vspec = d.get("wall_vector_colors") or ""
+    if vspec:
+        cols = [c.strip() for c in vspec.split(",") if c.strip()]
+        # Для векторной палитры: холодные оттенки вокруг акцента + тёплый комплемент.
+        # комплемент выбираем тёплым (оранжево-золотым), если акцент это позволяет,
+        # иначе — обычный противоположный оттенок (для красных акцентов не зеленим)
+        comp = 180.0
+        for cand in (150.0, 155.0, 160.0, 165.0, 170.0, 175.0, 180.0):
+            if 18.0 <= (h_base + cand) % 360.0 <= 68.0:
+                comp = cand
+                break
+        vec_off = [-70.0, -35.0, 0.0, 45.0, comp]
+        hues = [((h_base + vec_off[i % len(vec_off)]) % 360.0) for i in range(len(cols))] if multi else []
+        d["wall_vector_colors"] = ",".join(
+            _set_hue(c, hues[i]) if multi else mono(c) for i, c in enumerate(cols))
 
     espec = d.get("wall_edge") or ""
     if espec:
         parts = espec.split(",")
         if len(parts) >= 3:
-            for i in range(2, len(parts)):
-                parts[i] = _shift_hex(parts[i], delta, achromatic)
+            hues = _spread_hues(h_base, len(parts) - 2, 90.0) if multi else []
+            for j in range(2, len(parts)):
+                parts[j] = _set_hue(parts[j], hues[j - 2]) if multi else mono(parts[j])
             d["wall_edge"] = ",".join(parts)
-
-    easpec = d.get("wall_edge_achrom") or ""
-    if easpec:
-        eparts = easpec.split(",")
-        if len(eparts) >= 3:
-            for i in range(2, len(eparts)):
-                eparts[i] = _shift_hex(eparts[i], delta, achromatic)
-            if achromatic:
+    if not multi:
+        easpec = d.get("wall_edge_achrom") or ""
+        if easpec and achromatic:
+            eparts = easpec.split(",")
+            if len(eparts) >= 3:
+                for i in range(2, len(eparts)):
+                    eparts[i] = mono(eparts[i])
                 d["wall_edge"] = ",".join(eparts)
 
     nb = d.get("niri_bg")
     if nb:
-        d["niri_bg"] = _shift_hex(nb, delta, achromatic)
+        d["niri_bg"] = _set_hue(nb, h_base) if multi else mono(nb)
 
 
 def tokens(theme):
@@ -413,7 +470,7 @@ def tokens(theme):
     d["fz_prompt_color"] = fz_fg + "ff"
     d["fz_match"] = fz_fg + "ff"
 
-    _derive_wall_tokens(d, acc_eff, acc_default)
+    _derive_wall_tokens(d, acc_eff, acc_default, multi=(st.get("wall_palette", "mono") == "multi"))
     if not transparency:
         # непрозрачный режим: фоны и терминал — полностью непрозрачные
         d["bar_bg"] = opaque(d.get("bar_bg", "#26272bff"))
@@ -500,7 +557,7 @@ def read_settings():
 
 
 def write_settings(data):
-    lines = ["# aqua · настройки: blur/glass/shadows/transparency/power = on|off; accent=#RRGGBB (пусто — акцент темы); blur_passes… — параметры"]
+    lines = ["# aqua · настройки: blur/glass/shadows/transparency/power = on|off; accent=#RRGGBB (пусто — акцент темы); wall_palette=mono|multi (обои: оттенки акцента или разные цвета по акценту); blur_passes… — параметры"]
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{k}={data.get(k, SETTINGS_DEFAULTS[k])}")
     write_atomic(SETTINGS, "\n".join(lines) + "\n")
@@ -654,7 +711,7 @@ def wallpaper_path(theme_name):
 
 def wall_sig(theme):
     import hashlib
-    keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_ribbons", "wall_edge", "wall_edge_achrom", "wall_blur", "wall_grain", "wall_seed")
+    keys = ("wall_style", "wall_seamless", "wall_stops", "wall_glow_top", "wall_glow_side", "wall_glow_bottom", "wall_mesh", "wall_vector", "wall_vector_colors", "wall_ribbons", "wall_edge", "wall_edge_achrom", "wall_blur", "wall_grain", "wall_seed")
     return hashlib.sha1("|".join(theme.get(k, "") for k in keys).encode()).hexdigest()[:16]
 
 
@@ -700,49 +757,115 @@ def gen_wallpaper(theme, force=False):
         base = np.stack([np.interp(y[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1).astype(np.float32)
     base = np.ascontiguousarray(np.broadcast_to(base[:, None, :], (H, W, 3)))
 
-    for glow_key in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
-        if not theme.get(glow_key):
-            continue
-        cx, cy, rx, ry, strength, col = _parse_glow(theme[glow_key])
-        ddy = ((y - cy + 0.5) % 1.0) - 0.5 if seamless else (y - cy)
-        g = np.exp(-(((x - cx) / rx) ** 2 + (ddy / ry) ** 2)) * strength
-        base = base * (1 - g[..., None]) + np.array(col, dtype=np.float32) * g[..., None]
-
-    if theme.get("wall_style") == "ribbons":
-        # «ленты»: синусоидальные цветные полосы поверх базового градиента
-        for spec in filter(None, (theme.get("wall_ribbons") or "").split(";")):
-            parts = spec.split(",")
-            y0, amp, freq, phase, thick, strength = (float(v) for v in parts[:6])
-            col = hex2rgb(parts[6])
-            yc = (y0 + amp * np.sin(2 * np.pi * freq * x + phase)
-                  + 0.35 * amp * np.sin(2 * np.pi * freq * 2.3 * x + phase * 1.7))
-            dy = y - yc
-            if seamless:
-                dy = ((dy + 0.5) % 1.0) - 0.5
-            mask = np.exp(-((dy / thick) ** 2)) * strength
-            base = base * (1 - mask[..., None]) + np.array(col, dtype=np.float32) * mask[..., None]
-
-    edge_spec = theme.get("wall_edge") or ""
-    if edge_spec:
-        # мягкий градиент у верхнего и нижнего края: симметричен по вертикали (верх == низ)
-        # и по горизонтали (зеркально слева/справа); рисуется под лентами, затухает экспонентой
-        # (height — масштаб затухания, strength — сила у самого края):
-        # height, strength, color_center[, color_mid, ..., color_edges]
-        eparts = edge_spec.split(",")
-        eh, es = float(eparts[0]), float(eparts[1])
-        cols = [np.array(hex2rgb(c), dtype=np.float32) for c in eparts[2:] if c]
+    if theme.get("wall_style") == "vectors":
+        # Абстрактная векторная градиентная форма: скруглённая рамка-портал
+        # с четырьмя лепестками, объёмной подсветкой и градиентом по форме.
+        # Симметрия: координаты |u|,|v| (лево=право, верх=низ).
+        vparts = (theme.get("wall_vector") or "0.405,0.0,0.265,0.42,4,0.82").split(",")
+        aspect = float(vparts[5]) if len(vparts) > 5 else 0.82
+        u = (x - 0.5) * (W / H) * aspect
+        v = (y - 0.5)
+        rr = np.sqrt(u * u + v * v) + 1e-6
+        phi = np.arctan2(v, u)
+        tcol = np.abs(v) / (np.abs(u) + np.abs(v) + 1e-6)
+        cols = [np.array(hex2rgb(c.strip()), dtype=np.float32)
+                for c in (theme.get("wall_vector_colors") or "").split(",") if c.strip()]
         if len(cols) >= 2:
-            pos = np.linspace(0.0, 1.0, len(cols), dtype=np.float32)
-            t = (2.0 * np.abs(x[0] - 0.5)).astype(np.float32)
-            ecol = np.stack([np.interp(t, pos, np.array([c[ch] for c in cols])).astype(np.float32)
-                             for ch in range(3)], axis=-1)[None, :, :]
-        elif cols:
-            ecol = cols[0]
+            tt = np.clip(tcol, 0, 1) * (len(cols) - 1)
+            ci = np.clip(np.floor(tt).astype(int), 0, len(cols) - 2)
+            cf = (tt - ci)[..., None]
+            grad = np.array(cols, dtype=np.float32)[ci] * (1 - cf) + np.array(cols, dtype=np.float32)[ci + 1] * cf
         else:
-            ecol = np.zeros(3, dtype=np.float32)
-        ed = np.minimum(y, 1.0 - y)
-        em = (es * np.exp(-ed / max(eh, 1e-4)))[..., None].astype(np.float32)
-        base = base * (1.0 - em) + ecol * em
+            grad = np.broadcast_to(np.array(cols[0] if cols else [120, 140, 255], dtype=np.float32),
+                                   (H, W, 3)).copy()
+        # фоновая подсветка (wall_glow_top) — мягкая, без wrap
+        gspec = theme.get("wall_glow_top") or ""
+        if gspec:
+            gcx, gcy, grx, gry, gst, gcol = _parse_glow(gspec)
+            g = np.exp(-(((x - gcx) / grx) ** 2 + ((y - gcy) / gry) ** 2)) * gst
+            base = base * (1 - g[..., None]) + np.array(gcol, dtype=np.float32) * g[..., None]
+        rout_s, rout_lobe, rin_s, rin_lobe = (float(q) for q in vparts[:4])
+        pexp = float(vparts[4]) if len(vparts) > 4 else 4.0
+        rsq = (np.abs(np.cos(phi)) ** pexp + np.abs(np.sin(phi)) ** pexp) ** (-1.0 / pexp)
+        r_out = rout_s * rsq * (1 + rout_lobe * np.cos(4 * phi))
+        r_in = rin_s * (1 - rin_lobe * np.cos(4 * phi))
+        d_out = r_out - rr
+        d_in = rr - r_in
+        aa = 0.0014
+        mask = np.clip(d_out / aa, 0, 1) * np.clip(d_in / aa, 0, 1)
+        tc = np.clip((rr - r_in) / (r_out - r_in + 1e-6), 0, 1)
+        bevel = 0.78 + 0.22 * np.exp(-((tc - 0.45) / 0.38) ** 2)
+        bevel *= 0.82 + 0.18 * np.clip(np.minimum(tc, 1.0 - tc) / 0.12, 0, 1)
+        band = grad * bevel[..., None]
+        rim = np.exp(-((tc - 0.94) / 0.045) ** 2)
+        rim_col = np.array([255.0, 246.0, 232.0], dtype=np.float32) * 0.55 + grad * 0.45
+        band = band * (1 - 0.35 * rim[..., None]) + rim_col * (0.35 * rim[..., None])
+        halo = (np.exp(-((-d_out) / 0.022) ** 2) * (d_out < 0) * 0.35
+                + np.exp(-((-d_in) / 0.016) ** 2) * (d_in < 0) * 0.18)
+        base = base * (1 - halo[..., None] * 0.85) + grad * 0.85 * (halo[..., None] * 0.85)
+        base = base * (1 - mask[..., None]) + band * mask[..., None]
+    elif theme.get("wall_style") == "flow":
+        # Мягкий симметричный градиент из mesh-полей (без линий/лент/волн):
+        # координаты adx=|x-.5|*2, ady=|y-.5|*2 → верх=низ, лево=право.
+        adx = np.abs((x - 0.5) * 2.0)
+        ady = np.abs((y - 0.5) * 2.0)
+        mbase = 0.38
+        wsum = np.full((H, W), mbase, dtype=np.float32)
+        acc = base * mbase
+        for spec in filter(None, (theme.get("wall_mesh") or "").split(";")):
+            parts = spec.split(",")
+            if len(parts) < 6:
+                continue
+            sx, sy, rx, ry, st = (float(v) for v in parts[:5])
+            col = np.array(hex2rgb(parts[5]), dtype=np.float32)
+            w = np.exp(-(((adx - sx) / rx) ** 2 + ((ady - sy) / ry) ** 2)) * st
+            acc += w[..., None] * col
+            wsum += w
+        base = acc / wsum[..., None]
+    else:
+        for glow_key in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
+            if not theme.get(glow_key):
+                continue
+            cx, cy, rx, ry, strength, col = _parse_glow(theme[glow_key])
+            ddy = ((y - cy + 0.5) % 1.0) - 0.5 if seamless else (y - cy)
+            g = np.exp(-(((x - cx) / rx) ** 2 + (ddy / ry) ** 2)) * strength
+            base = base * (1 - g[..., None]) + np.array(col, dtype=np.float32) * g[..., None]
+
+        if theme.get("wall_style") == "ribbons":
+            # «ленты»: синусоидальные цветные полосы поверх базового градиента
+            for spec in filter(None, (theme.get("wall_ribbons") or "").split(";")):
+                parts = spec.split(",")
+                y0, amp, freq, phase, thick, strength = (float(v) for v in parts[:6])
+                col = hex2rgb(parts[6])
+                yc = (y0 + amp * np.sin(2 * np.pi * freq * x + phase)
+                      + 0.35 * amp * np.sin(2 * np.pi * freq * 2.3 * x + phase * 1.7))
+                dy = y - yc
+                if seamless:
+                    dy = ((dy + 0.5) % 1.0) - 0.5
+                mask = np.exp(-((dy / thick) ** 2)) * strength
+                base = base * (1 - mask[..., None]) + np.array(col, dtype=np.float32) * mask[..., None]
+
+        edge_spec = theme.get("wall_edge") or ""
+        if edge_spec:
+            # мягкий градиент у верхнего и нижнего края: симметричен по вертикали (верх == низ)
+            # и по горизонтали (зеркально слева/справа); рисуется под лентами, затухает экспонентой
+            # (height — масштаб затухания, strength — сила у самого края):
+            # height, strength, color_center[, color_mid, ..., color_edges]
+            eparts = edge_spec.split(",")
+            eh, es = float(eparts[0]), float(eparts[1])
+            cols = [np.array(hex2rgb(c), dtype=np.float32) for c in eparts[2:] if c]
+            if len(cols) >= 2:
+                pos = np.linspace(0.0, 1.0, len(cols), dtype=np.float32)
+                t = (2.0 * np.abs(x[0] - 0.5)).astype(np.float32)
+                ecol = np.stack([np.interp(t, pos, np.array([c[ch] for c in cols])).astype(np.float32)
+                                 for ch in range(3)], axis=-1)[None, :, :]
+            elif cols:
+                ecol = cols[0]
+            else:
+                ecol = np.zeros(3, dtype=np.float32)
+            ed = np.minimum(y, 1.0 - y)
+            em = (es * np.exp(-ed / max(eh, 1e-4)))[..., None].astype(np.float32)
+            base = base * (1.0 - em) + ecol * em
 
     blur = float(theme.get("wall_blur", "0"))
     if blur > 0 and seamless:
@@ -1049,13 +1172,18 @@ def main(argv):
             print(f"night: {'on' if running else 'off'}")
     elif cmd == "setting":
         if len(args) != 2:
-            die("aqua setting <key> <value>  (blur_passes, blur_offset, blur_noise, blur_saturation)")
+            die("aqua setting <key> <value>  (wall_palette mono|multi, blur_passes, blur_offset, blur_noise, blur_saturation)")
         k, v = args
         if k not in SETTINGS_DEFAULTS or k in ("blur", "glass", "shadows", "power", "transparency"):
             die(f"неизвестная настройка «{k}»")
         if k == "accent":
             die("акцент меняется командой: aqua accent #RRGGBB | auto")
-        save_settings({k: v}, niri_only=True)
+        if k == "wall_palette":
+            if v not in ("mono", "multi"):
+                die("wall_palette: mono | multi")
+            save_settings({k: v})          # перерисовать обои/все конфиги
+        else:
+            save_settings({k: v}, niri_only=True)
         print(f"{k} = {v}")
     elif cmd == "startup-wallpaper":
         startup_wallpaper()
