@@ -118,6 +118,7 @@ tooltip label {
 
 #tray {
     padding-left: {{tray_pl}};
+    margin-right: 4px;
     border-left: {{tray_border}};
     opacity: {{tray_opacity}};
 }
