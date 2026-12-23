@@ -907,3 +907,18 @@ mako теперь в слое `top`, а waybar в том же слое выст�
   `~/.config/aqua` и репозитории лишних файлов нет. Апплет: простой 0.00–0.10% ядра, панель открыта
   ~0.20–0.30%, RSS ~83 МБ.
 
+## pass 56 — системная тёмная/светлая тема для приложений
+
+- `apply()` теперь вызывает `set_desktop_scheme(theme == "dark")`:
+  - `gsettings set org.gnome.desktop.interface color-scheme prefer-dark|default` — это читают
+    xdg-desktop-portal (`org.freedesktop.appearance color-scheme`), libadwaita-приложения и Firefox;
+  - в `~/.config/gtk-3.0/settings.ini` и `~/.config/gtk-4.0/settings.ini` обновляется
+    `gtk-application-prefer-dark-theme=1|0` (напрямую читают GTK3/GTK4-приложения; `gtk-theme-name`
+    остаётся `Adwaita`, тёмный вариант включается флагом);
+  - gsettings вызывается только при смене схемы (в `state.json` ключ `scheme_dark`), settings.ini —
+    через `write_atomic` (без записи, если не изменилось).
+- Проверено: `aqua apply dark` → gsettings `prefer-dark`, settings.ini `=1` в обоих, портал
+  `org.freedesktop.appearance color-scheme` = 1, GTK3 `Gtk.Settings gtk-application-prefer-dark-theme`
+  = True; `aqua apply light` → gsettings `default`, settings.ini `=0`, портал = 0, GTK3 = False;
+  `state.json` хранит `scheme_dark`. Текущая тема возвращена на light.
+
