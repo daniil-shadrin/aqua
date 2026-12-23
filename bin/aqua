@@ -437,6 +437,11 @@ def tokens(theme):
         # непрозрачный режим: кромки остальных слоёв тоже без альфы
         for bk, bgk in (("fz_border", "fz_bg"), ("mk_border", "mk_bg")):
             d[bk] = flatten_hex(d.get(bk, ""), d.get(bgk, "#000000"))
+    # fuzzel принимает цвета только в 8-значном hex (#rrggbbaa): 6-значный border
+    # ломает разбор всего [colors] (прозрачность/фон сбрасываются)
+    fb = str(d.get("fz_border", "")).strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", fb):
+        d["fz_border"] = fb + "ff"
     # тени: выключены — гасим тень бара и блок shadow в layout niri
     if shadows_on:
         d["niri_shadow_block"] = (
