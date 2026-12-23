@@ -193,12 +193,16 @@ def _hsl_hex(h, s, l):
 
 def _derive_wall_tokens(d, acc):
     """Палитра обоев из акцентного цвета: геометрия/стиль/сила лент сохраняются, меняются цвета.
-    Светлая тема — пастельный градиент и ленты вокруг оттенка акцента; тёмная — глубокий фон
-    и насыщенные ленты с тем же шагом оттенков."""
+    Узкий аналогичный диапазон вокруг акцента (±10°) и умеренная насыщенность (наследуется от
+    акцента) — без ухода в чужие/кислотные цвета; светлая тема — пастель, тёмная — глубокий фон."""
     import colorsys
     r, g, b = hex2rgb(acc)
-    h = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)[0] * 360.0
+    hh, ll, ss = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+    h = hh * 360.0
     dark = d.get("name") == "dark"
+
+    def cl(v, lo, hi):
+        return max(lo, min(hi, v))
 
     spec = d.get("wall_stops") or ""
     if spec:
@@ -208,22 +212,33 @@ def _derive_wall_tokens(d, acc):
         for i, pos in enumerate(items):
             t = 0.0 if n == 1 else i / (n - 1)
             if dark:
-                cols.append(f"{pos}:{_hsl_hex(h + 4.0 * t, 0.55, 0.055 + 0.055 * t)}")
+                sat = cl(ss * 0.40 + 0.06, 0.08, 0.42)
+                cols.append(f"{pos}:{_hsl_hex(h + 3.0 * t, sat, 0.055 + 0.055 * t)}")
             else:
-                cols.append(f"{pos}:{_hsl_hex(h + 6.0 * t, 0.36, 0.955 - 0.060 * t)}")
+                sat = cl(ss * 0.22 + 0.04, 0.05, 0.26)
+                cols.append(f"{pos}:{_hsl_hex(h + 2.0 * t, sat, 0.955 - 0.060 * t)}")
         d["wall_stops"] = ",".join(cols)
 
     for k in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
         gspec = d.get(k) or ""
         parts = gspec.split(",")
         if len(parts) >= 6:
-            col = (_hsl_hex(h + 8.0, 0.55, 0.30) if dark
-                   else _hsl_hex(h + 8.0, 0.30, 0.985))
+            if dark:
+                col = _hsl_hex(h + 4.0, cl(ss * 0.45 + 0.08, 0.15, 0.45), 0.30)
+            else:
+                col = _hsl_hex(h + 4.0, cl(ss * 0.18 + 0.03, 0.03, 0.22), 0.985)
             d[k] = ",".join(parts[:5]) + "," + col
 
     rspec = d.get("wall_ribbons") or ""
     if rspec:
-        offsets = (0.0, 34.0, 84.0, 138.0, 174.0)
+        if dark:
+            offs = (-8.0, -4.0, 0.0, 4.0, 8.0)
+            lums = (0.50, 0.53, 0.56, 0.58, 0.61)
+            sat = cl(ss * 0.55 + 0.12, 0.18, 0.62)
+        else:
+            offs = (-10.0, -5.0, 0.0, 5.0, 10.0)
+            lums = (0.80, 0.76, 0.78, 0.74, 0.76)
+            sat = cl(ss * 0.55 + 0.10, 0.16, 0.58)
         specs = [x for x in rspec.split(";") if x]
         n = len(specs)
         out = []
@@ -232,18 +247,19 @@ def _derive_wall_tokens(d, acc):
             if len(parts) < 7:
                 out.append(sp)
                 continue
-            off = offsets[i] if i < len(offsets) else 174.0 * i / max(1, n - 1)
-            if dark:
-                col = _hsl_hex(h + off, 0.72 if i < 3 else 0.62, min(0.66, 0.53 + 0.035 * i))
+            if i < len(offs):
+                off, lum = offs[i], lums[i]
             else:
-                col = _hsl_hex(h + off, 0.88, 0.77)
-            out.append(",".join(parts[:6]) + "," + col)
+                t = i / max(1, n - 1)
+                off = offs[0] + (offs[-1] - offs[0]) * t
+                lum = lums[1] + (lums[-1] - lums[1]) * t
+            out.append(",".join(parts[:6]) + "," + _hsl_hex(h + off, sat, lum))
         d["wall_ribbons"] = ";".join(out)
 
     if dark:
-        d["niri_bg"] = _hsl_hex(h, 0.45, 0.045)
+        d["niri_bg"] = _hsl_hex(h, cl(ss * 0.40 + 0.06, 0.08, 0.42), 0.045)
     else:
-        d["niri_bg"] = _hsl_hex(h, 0.32, 0.925)
+        d["niri_bg"] = _hsl_hex(h, cl(ss * 0.22 + 0.04, 0.04, 0.24), 0.925)
 
 
 def tokens(theme):
