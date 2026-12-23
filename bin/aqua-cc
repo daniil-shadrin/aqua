@@ -178,6 +178,45 @@ def make_swatch(hexstr, size=16, rad=4.5):
         GLib.Bytes.new(bytes(data)), GdkPixbuf.Colorspace.RGB, True, 8, size, size, size * 4)
 
 
+def make_knob(size=28):
+    """Кноб ползунка: белый круг r=10 + мягкая круглая тень (суперсэмплинг, без GTK box-shadow)."""
+    data = bytearray()
+    c = size / 2.0
+    R = 10.0
+    sh = 0.26
+    ss = 3
+
+    def shadow_cov(px, py):
+        d = ((px - c) ** 2 + (py - c - 1.2) ** 2) ** 0.5
+        if d <= R - 0.8:
+            return 1.0
+        if d >= R + 3.2:
+            return 0.0
+        t = (d - (R - 0.8)) / 4.0
+        return 1.0 - t * t * (3.0 - 2.0 * t)
+
+    for y in range(size):
+        for x in range(size):
+            wa = sa = 0.0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    if (px - c) ** 2 + (py - c) ** 2 <= R * R:
+                        wa += 1.0
+                    sa += shadow_cov(px, py)
+            wa /= ss * ss
+            sa = sh * sa / (ss * ss)
+            a = wa + sa * (1.0 - wa)
+            if a <= 0.0:
+                data += b"\x00\x00\x00\x00"
+            else:
+                col = int(255.0 * wa / a + 0.5)
+                data += bytes((col, col, col, int(a * 255.0 + 0.5)))
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(bytes(data)), GdkPixbuf.Colorspace.RGB, True, 8, size, size, size * 4)
+
+
 def svg_pixbuf(svg):
     loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
     loader.write(svg.encode())
@@ -643,7 +682,6 @@ entry:focus {{ border-color: {acc}; background: {hover_bg}; }}
 entry selection {{ background: {acc}; color: #ffffff; }}
 .strack {{ background: {track}; border-radius: 4px; }}
 .shigh {{ background: {acc}; border-radius: 4px; }}
-.sknob {{ background: #ffffff; border-radius: 999px; box-shadow: 0 1px 4px rgba(0,0,0,0.30); }}
 .btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px;
         transition: background 140ms ease; }}
 .btn.hover {{ background: {hover_bg}; }}
@@ -1184,7 +1222,7 @@ class Indicator:
         """Ползунок — составной из CSS-боксов на Gtk.Fixed (без дочерних GdkWindow и Cairo)."""
         target = SOURCE if key == "mic" else (None if key == "bri" else SINK)
         fx = Gtk.Fixed()
-        fx.set_size_request(206, 20)
+        fx.set_size_request(206, 28)
         fx.set_hexpand(True)
         fx.set_valign(Gtk.Align.CENTER)
         fx.set_margin_start(4)
@@ -1197,9 +1235,10 @@ class Indicator:
         hl.get_style_context().add_class("shigh")
         hl.set_size_request(0, 8)
         fx.put(hl, 0, 6)
-        knob = Gtk.Box()
-        knob.get_style_context().add_class("sknob")
-        knob.set_size_request(20, 20)
+        if getattr(self, "_knob_pb", None) is None:
+            self._knob_pb = make_knob()
+        knob = Gtk.Image()
+        knob.set_from_pixbuf(self._knob_pb)
         fx.put(knob, 0, 0)
         self.sliders[key] = {"fx": fx, "track": track, "hl": hl, "knob": knob, "target": target,
                              "val": 0.0, "w": 0, "kx": -1, "lay": None, "pending": None, "timer": 0}
@@ -1997,7 +2036,7 @@ class Indicator:
             s["kx"] = kx
             s["hl"].set_size_request(kx, 8)
         fx.move(s["hl"], 0, ty)
-        fx.move(s["knob"], kx - int(r), (H - 20) // 2)
+        fx.move(s["knob"], kx - 14, (H - 28) // 2)
 
     def on_slider_press(self, key, button):
         if button != 1:
