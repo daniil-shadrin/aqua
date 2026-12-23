@@ -84,6 +84,14 @@ tooltip label {
     color: {{ink}};
 }
 
+#workspaces button:first-child {
+    margin-left: 0;
+}
+
+#workspaces button:last-child {
+    margin-right: 0;
+}
+
 /* ---------- hairline divider (mockup .wb-divider) ---------- */
 #custom-sep {
     min-width: 1px;
@@ -146,5 +154,5 @@ tooltip label {
     min-height: 22px;
     border-radius: 6px;
     background: {{ws_bg}};
-    margin: 6px 2px 6px 0;
+    margin: 6px 0;
 }
