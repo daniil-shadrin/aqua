@@ -6,7 +6,8 @@
     }
 
     border {
-        width 1
+        // 2px: 1px-линия на скруглённых углах антиалиасится и кажется тоньше прямых участков
+        width 2
         active-color "{{niri_border_active}}"
         inactive-color "{{niri_border_inactive}}"
         urgent-color "{{niri_border_urgent}}"
