@@ -45,3 +45,4 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
 - `themes/` — `light.conf`, `dark.conf`; `templates/` — шаблоны конфигов; `settings.conf` — настройки эффектов.
 - `fonts/` — Inter; `extras/fonts.conf`; `examples/` — alacritty и стартовый niri-конфиг;
   `scripts/patch-niri-config.py`; `tools/` — `ptr` (виртуальный указатель для тестов).
+- `ly/` — отдельная статичная тёмная тема экрана входа ly (конфиг, палитра TTY, ASCII-логотип Arch).
