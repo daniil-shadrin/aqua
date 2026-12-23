@@ -151,6 +151,16 @@ def hexrgb(hexstr):
     return "#" + h[:6]
 
 
+def mix_hex(a, b, t):
+    """Смешать два #rrggbb: t=0 → a, t=1 → b."""
+    a = hexrgb(a).lstrip("#"); b = hexrgb(b).lstrip("#")
+    out = []
+    for i in (0, 2, 4):
+        ca, cb = int(a[i:i + 2], 16), int(b[i:i + 2], 16)
+        out.append(round(ca + (cb - ca) * t))
+    return "#%02X%02X%02X" % tuple(out)
+
+
 def contrast_text(hexstr, dark="#1D1E20"):
     """Цвет текста поверх hexstr с максимальным контрастом (WCAG): белый или тёмный."""
     def _lum(hx):
@@ -701,11 +711,13 @@ def build_css(t, st):
     cap_bg = "rgba(255,255,255,0.08)" if dark else "rgba(255,255,255,0.80)"
     cap_hover = "rgba(255,255,255,0.15)" if dark else "rgba(255,255,255,1.0)"
     panel_rad = str(t.get("niri_radius", "16")).rstrip("px") + "px"
-    today_fg = contrast_text(acc)
+    acc_a = rgba(acc, 0.60)
+    active_fg = contrast_text(mix_hex(acc, hexrgb(bg), 0.40))
+    today_fg = active_fg
     return f"""
 window {{ background: transparent; }}
 .pill {{ border-radius: 999px; background: {dot_bg}; transition: background {CSS_MS}ms ease-out; }}
-.pill.hover {{ background: {acc}; }}
+.pill.hover {{ background: {acc_a}; }}
 .panel {{ background: {rgba(bg)}; border: 2px solid {border}; border-radius: {panel_rad}; padding: 12px;
           box-shadow: inset 0 1px 0 {rim}; }}
 scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none; }}
@@ -718,23 +730,23 @@ scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none
 entry {{ background: {tile_bg}; color: {ink}; border-radius: 8px; padding: 2px 6px; font-size: 11px;
          font-weight: 600; min-height: 20px; border: 2px solid transparent;
          transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
-entry:focus {{ border-color: {acc}; background: {hover_bg}; }}
-entry selection {{ background: {acc}; color: #ffffff; }}
+entry:focus {{ border-color: {acc_a}; background: {hover_bg}; }}
+entry selection {{ background: {acc_a}; color: {active_fg}; }}
 .strack {{ background: {track}; border-radius: 4px; }}
-.shigh {{ background: {acc}; border-radius: 4px; }}
+.shigh {{ background: {acc_a}; border-radius: 4px; }}
 .btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px;
         transition: background {CSS_MS}ms ease-out; }}
 .btn.hover {{ background: {hover_bg}; }}
-.btn.active {{ background: {acc}; }}
+.btn.active {{ background: {acc_a}; }}
 .lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; transition: color {CSS_MS}ms ease-out; }}
-.btn.active .lbl {{ color: #ffffff; }}
+.btn.active .lbl {{ color: {active_fg}; }}
 .gear {{ border-radius: 12px; padding: 8px 10px; transition: background {CSS_MS}ms ease-out; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
 .capsule {{ background: {cap_bg}; border: 2px solid {rgba(ink, 0.10)}; border-radius: 12px;
             padding: 8px 12px; transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
-.capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.45)}; }}
+.capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, 0.60)}; }}
 .clk-time {{ color: {ink}; font-size: 26px; font-weight: 700; }}
 .clk-date {{ color: {sub}; font-size: 11.5px; font-weight: 500; }}
 .hdiv {{ background: {rgba(ink, 0.08)}; min-height: 1px; }}
@@ -747,18 +759,18 @@ entry selection {{ background: {acc}; color: #ffffff; }}
             transition: background {CSS_MS}ms ease-out, color {CSS_MS}ms ease-out; }}
 .cal-day.other {{ color: {rgba(ink, 0.28)}; }}
 .cal-day.hover {{ background: {rgba(ink, 0.08)}; }}
-.cal-day.today {{ background: {acc}; color: {today_fg}; font-weight: 700; border-radius: 999px; }}
+.cal-day.today {{ background: {acc_a}; color: {today_fg}; font-weight: 700; border-radius: 999px; }}
 .cal-info {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .netrow {{ border-radius: 10px; padding: 6px 8px; transition: background {CSS_MS}ms ease-out; }}
 .netrow.hover {{ background: {hover_bg}; }}
 .netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color {CSS_MS}ms ease-out; }}
-.netrow.active .title {{ color: {acc}; }}
+.netrow.active .title {{ color: {acc_a}; }}
 .netrow .meta {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .vol-lbl {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
 .vol-num {{ color: {ink}; font-size: 12px; font-weight: 600; }}
 .tgl {{ min-width: 32px; min-height: 18px; border-radius: 999px; background: {track};
         transition: background {CSS_MS}ms ease-out; }}
-.tgl.on {{ background: {acc}; }}
+.tgl.on {{ background: {acc_a}; }}
 .tgl-knob {{ min-width: 14px; min-height: 14px; border-radius: 999px; background: #ffffff;
              margin: 2px; transition: margin {CSS_MS}ms ease-out; }}
 """

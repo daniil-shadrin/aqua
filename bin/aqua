@@ -383,8 +383,15 @@ def tokens(theme):
     d["fz_selection"] = acc_eff + alpha
     d["fz_selection_text"] = fz_sel_fg + "ff"
     d["fz_selection_match"] = fz_sel_fg + "ff"
-    if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("niri_border_active", ""))):
-        d["niri_border_active"] = d["niri_border_active"] + alpha
+    for k in ("niri_border_active", "niri_tab_active"):
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get(k, ""))):
+            d[k] = d[k] + alpha
+    # GTK3 CSS не понимает #rrggbbaa — для gtk.css отдаём rgba()
+    for k in ("gtk_accent_bg", "border_active"):
+        v = str(d.get(k, ""))
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+            r, g, b = hex2rgb(v)
+            d[k] = f"rgba({r},{g},{b},0.6)"
     fz_fg = ensure_contrast(acc_eff, d.get("fz_bg", "#26272bff"), 3.5)
     d["fz_prompt_color"] = fz_fg + "ff"
     d["fz_match"] = fz_fg + "ff"
