@@ -55,7 +55,7 @@ cp -f "$REPO"/tools/* "$AQUA_DIR/tools/"
 chmod +x "$AQUA_DIR/tools/build.sh"
 # settings.conf (настройки blur) — при обновлении не трогаем
 [ -f "$AQUA_DIR/settings.conf" ] || cp "$REPO/settings.conf" "$AQUA_DIR/settings.conf"
-cp -f "$REPO/docs/ENGINE.md" "$AQUA_DIR/README.md"
+cp -f "$REPO/README.md" "$AQUA_DIR/README.md"
 ln -sfn "$AQUA_DIR/bin/aqua" "$BIN_DIR/aqua"
 install -m 755 "$REPO/bin/toggle-theme" "$BIN_DIR/toggle-theme"
 
@@ -141,8 +141,8 @@ cat <<EOF
 Готово. Что дальше:
   • перезапустить niri/войти в сессию заново (чтобы применились spawn-at-startup и конфиг niri);
   • переключение темы: кнопка-солнце/луна в правом конце бара (или: aqua toggle, aqua apply light|dark);
-  • контрол-центр: наведение на пилюлю → Wi-Fi / батарея / ползунок громкости;
-  • контрол-центр: Wi-Fi (ПКМ — сети), Volume, кнопки Night / Saving / Bluetooth, внизу — Settings (Blur/Shadows);
-  • размытие/тени/энергосбережение/режим чтения: aqua blur|shadows|power|night on|off|toggle|status;
+  • контрол-центр: наведение на пилюлю → Wi-Fi / Battery / CPU / Brightness / Volume / Microphone;
+  • кнопки: Bluetooth / Saving / Night / Power; Settings: Transparency / Blur / Shadows / Accent;
+  • эффекты и режимы: aqua blur|shadows|transparency|glass|power|night on|off|toggle|status;
   • обновление темы: git pull && ./install.sh.
 EOF
