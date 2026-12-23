@@ -13,9 +13,9 @@
 
 window#waybar {
     background: {{bar_bg}};
-    border: 1px solid {{bar_border}};
+    border: 2px solid {{bar_border}};
     border-radius: {{bar_radius}};
-    box-shadow: inset 0 0 0 1px {{bar_highlight}}, {{bar_shadow}};
+    box-shadow: {{bar_shadow}};
     color: {{ink}};
     padding: {{bar_padding}};
 }
@@ -41,7 +41,7 @@ tooltip {
 
 tooltip box {
     background: {{surface_raised}};
-    border: 1px solid {{border_inactive}};
+    border: 2px solid {{border_inactive}};
     border-radius: 10px;
     padding: 6px 9px;
 }
@@ -129,7 +129,7 @@ tooltip label {
 
 #tray menu {
     background: {{surface_raised}};
-    border: 1px solid {{border_inactive}};
+    border: 2px solid {{border_inactive}};
     border-radius: 10px;
     color: {{ink}};
 }

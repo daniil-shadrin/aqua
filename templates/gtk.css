@@ -61,7 +61,7 @@
 
 tooltip {
     background-color: {{surface_raised}};
-    border: 1px solid {{border_inactive}};
+    border: 2px solid {{border_inactive}};
     border-radius: 10px;
     color: {{ink}};
 }

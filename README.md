@@ -25,7 +25,9 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
   насыщенность и геометрию; пустое поле Accent возвращает стандартный синий, `aqua accent auto` — авто.
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
-  кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Shadows, Accent.
+  кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Glass, Shadows, Accent.
+- **Стекло (Liquid Glass)**: слой поверх Blur (`aqua glass on|off` или тумблер Glass в Settings) —
+  бар, панель и уведомления становятся прозрачнее, кромка светлее; отключается при Blur/Transparency/Power.
 - **Окно часов**: наведение на часы в центре бара — окно с текущим временем, датой и календарём; месяцы
   листаются стрелками ‹ › с плавной каруселью или свайпом/скроллом двумя пальцами; при наведении на день —
   номер недели, дата и день года.

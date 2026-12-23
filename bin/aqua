@@ -328,7 +328,7 @@ def tokens(theme):
                 d[k] = theme[k + "_blur"]
     if glass_on:
         # Glass: сильно прозрачные «стеклянные» фоны + светлая кромка-блик
-        for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border", "bar_highlight"):
+        for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border"):
             if theme.get(k + "_glass"):
                 d[k] = theme[k + "_glass"]
     # тени: выключены — гасим тень бара и блок shadow в layout niri
@@ -586,20 +586,20 @@ def gen_wallpaper(theme, force=False):
     from PIL import Image, ImageFilter
 
     W, H = 1920, 1200
-    y = np.linspace(0.0, 1.0, H)[:, None]
-    x = np.linspace(0.0, 1.0, W)[None, :]
+    y = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
+    x = np.linspace(0.0, 1.0, W, dtype=np.float32)[None, :]
 
     stops, cols = _parse_stops(theme["wall_stops"])
-    stops = np.array(stops)
-    colors = np.array(cols, dtype=float)
+    stops = np.array(stops, dtype=np.float32)
+    colors = np.array(cols, dtype=np.float32)
     seamless = theme.get("wall_seamless", "0") == "1"
     if seamless:
         # вертикально-бесшовный вариант: фон «зациклен» (верх = низ, плавно через косинус)
         t_loop = 0.5 - 0.5 * np.cos(2 * np.pi * y)
-        base = np.stack([np.interp(t_loop[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1)
+        base = np.stack([np.interp(t_loop[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1).astype(np.float32)
     else:
-        base = np.stack([np.interp(y[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1)
-    base = np.broadcast_to(base[:, None, :], (H, W, 3)).copy()
+        base = np.stack([np.interp(y[:, 0], stops, colors[:, c]) for c in range(3)], axis=-1).astype(np.float32)
+    base = np.ascontiguousarray(np.broadcast_to(base[:, None, :], (H, W, 3)))
 
     for glow_key in ("wall_glow_top", "wall_glow_side", "wall_glow_bottom"):
         if not theme.get(glow_key):
@@ -607,7 +607,7 @@ def gen_wallpaper(theme, force=False):
         cx, cy, rx, ry, strength, col = _parse_glow(theme[glow_key])
         ddy = ((y - cy + 0.5) % 1.0) - 0.5 if seamless else (y - cy)
         g = np.exp(-(((x - cx) / rx) ** 2 + (ddy / ry) ** 2)) * strength
-        base = base * (1 - g[..., None]) + np.array(col, dtype=float) * g[..., None]
+        base = base * (1 - g[..., None]) + np.array(col, dtype=np.float32) * g[..., None]
 
     if theme.get("wall_style") == "ribbons":
         # «ленты»: синусоидальные цветные полосы поверх базового градиента
@@ -621,7 +621,7 @@ def gen_wallpaper(theme, force=False):
             if seamless:
                 dy = ((dy + 0.5) % 1.0) - 0.5
             mask = np.exp(-((dy / thick) ** 2)) * strength
-            base = base * (1 - mask[..., None]) + np.array(col, dtype=float) * mask[..., None]
+            base = base * (1 - mask[..., None]) + np.array(col, dtype=np.float32) * mask[..., None]
 
     blur = float(theme.get("wall_blur", "0"))
     if blur > 0 and seamless:
@@ -638,10 +638,10 @@ def gen_wallpaper(theme, force=False):
 
     grain = float(theme.get("wall_grain", "0"))
     seed = int(theme.get("wall_seed", "42"))
-    arr = np.asarray(img, dtype=float)
+    arr = np.asarray(img, dtype=np.float32)
     if grain > 0:
         rng = np.random.default_rng(seed)
-        arr = arr + rng.normal(0, grain, (H, W, 1))
+        arr = arr + rng.normal(0, grain, (H, W, 1)).astype(np.float32)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(path, compress_level=3)
