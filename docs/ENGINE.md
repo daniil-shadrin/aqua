@@ -956,3 +956,8 @@ mako теперь в слое `top`, а waybar в том же слое выст�
 - Проверено визуально: капсула со скруглением 12, строки Wi‑Fi/Battery/CPU по размеру/весу совпадают
   с «50%», hover-рамка акцентная; stderr пуст.
 
+## pass 60 — порядок кнопок: Bluetooth, Saving, Night, Power
+
+- `BUTTONS`: `[bt, power(Saving), night, pwr(Power)]` — в строке 3 кнопки: **Bluetooth**, **Saving**,
+  **Night**; ниже **Power** на всю ширину (последняя всегда 100%).
+

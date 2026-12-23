@@ -49,9 +49,9 @@ AQUA_BIN = str(CFG / "bin/aqua")
 # отдельную строку на всю ширину (100%) — сейчас это Power; добавляйте свои перед ней:
 # icon: "moon" | "leaf" | "bt" | "power" (см. ICON_FNS ниже), а обработчик — в trigger_button().
 BUTTONS = [
-    {"id": "night", "label": "Night", "icon": "moon"},
-    {"id": "power", "label": "Saving", "icon": "leaf"},
     {"id": "bt", "label": "Bluetooth", "icon": "bt"},
+    {"id": "power", "label": "Saving", "icon": "leaf"},
+    {"id": "night", "label": "Night", "icon": "moon"},
     {"id": "pwr", "label": "Power", "icon": "power"},
 ]
 
