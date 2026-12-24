@@ -28,7 +28,7 @@ python-gobject gtk-layer-shell ttf-jetbrains-mono-nerd networkmanager wireplumbe
   сгенерированные вокруг оттенка акцента (`aqua setting wall_palette mono|multi`).
 - **Контрол-центр**: наведение на пилюлю → панель; клик по пилюле — смена темы.
   Wi‑Fi (клик/ПКМ — список сетей), Battery, CPU, Brightness, Volume и Microphone (с mute),
-  кнопки Bluetooth, Saving, Night и Power; Settings — Transparency, Blur, Glass, Shadows, Accent, Wall colors.
+  кнопки Bluetooth, Saving, Night; кнопка Power — справа от Wi-Fi вверху; Settings — Transparency, Blur, Glass, Shadows, Accent, Wall colors.
 - **Blur**: backdrop-размытие (`aqua blur on|off` или тумблер Blur в Settings) — только размывает фон
   за баром, панелью, fuzzel и Alacritty; не включает и не выключает Glass.
 - **Стекло (glass)**: отдельный слой (`aqua glass on|off` или тумблер Glass в Settings) —

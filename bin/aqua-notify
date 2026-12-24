@@ -275,6 +275,8 @@ class Notifier:
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
+        self._left = 0
+        self._win_w = self.d["width"]
         self._apply_css()
         self._build_window()
         self._sig = self._theme_sig()
@@ -305,30 +307,37 @@ class Notifier:
             self._apply_css()
             if self.d["width"] != old_w:
                 self._layout_window()
+            else:
+                GLib.idle_add(lambda: (self._layout_all(), False)[1])
         return True
 
     # --------------------------------------------------------------- window ---
     def _build_window(self):
-        self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-        self.win.set_name("aqua-notify")
-        self.win.set_app_paintable(True)
-        vis = self.win.get_screen().get_rgba_visual()
-        if vis:
-            self.win.set_visual(vis)
-        self.win.set_decorated(False)
-        self.win.set_resizable(False)
-        GtkLayerShell.init_for_window(self.win)
-        GtkLayerShell.set_namespace(self.win, "aqua-notify")
-        GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.TOP)
-        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.LEFT):
-            GtkLayerShell.set_anchor(self.win, edge, True)
-        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, POPUP_TOP)
-        GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
-        GtkLayerShell.set_exclusive_zone(self.win, -1)
-        self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=GAP)
-        self.outer.show()
-        self.win.add(self.outer)
+        # Каждое уведомление — отдельная layer-поверхность: niri рисует blur/shadow/radius
+        # по карточке, а не по общему прямоугольнику (иначе между карточками виден фон).
         self._layout_window()
+
+    def _new_window(self, hit):
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win.set_name("aqua-notify")
+        win.set_app_paintable(True)
+        vis = win.get_screen().get_rgba_visual()
+        if vis:
+            win.set_visual(vis)
+        win.set_decorated(False)
+        win.set_resizable(False)
+        GtkLayerShell.init_for_window(win)
+        GtkLayerShell.set_namespace(win, "aqua-notify")
+        GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.LEFT):
+            GtkLayerShell.set_anchor(win, edge, True)
+        GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, POPUP_TOP)
+        GtkLayerShell.set_margin(win, GtkLayerShell.Edge.LEFT, self._left)
+        GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+        GtkLayerShell.set_exclusive_zone(win, -1)
+        win.set_size_request(self._win_w, -1)
+        win.add(hit)
+        return win
 
     def _layout_window(self):
         w = self.d["width"]
@@ -339,9 +348,30 @@ class Notifier:
         except Exception:
             sw = 1920
         left = max(8, (sw - w) // 2)
-        self.win.set_size_request(w, -1)
-        self.outer.set_size_request(w, -1)
-        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, left)
+        self._win_w = w
+        self._left = left
+        self._layout_all()
+
+    def _layout_all(self):
+        """Разложить карточки стопкой сверху вниз (новые — выше, как было при pack_end)."""
+        y = POPUP_TOP
+        for n in reversed(list(self.notifs.values())):
+            win = n.get("win")
+            hit = n.get("hit")
+            if win is None or hit is None:
+                continue
+            try:
+                _mn, h = hit.get_preferred_height()
+                h = max(1, int(h))
+            except Exception:
+                continue
+            try:
+                win.set_size_request(self._win_w, h)
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.LEFT, self._left)
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, y)
+            except Exception:
+                pass
+            y += h + GAP
 
     # ---------------------------------------------------------------- cards ---
     def _icon_widget(self, n):
@@ -515,14 +545,21 @@ class Notifier:
             GLib.source_remove(n["anim_src"])
             n["anim_src"] = 0
         n["anim_cb"] = None
+        win = n.get("win")
         hit = n.get("hit")
-        if hit is not None:
-            parent = hit.get_parent()
-            if parent is not None:
-                parent.remove(hit)
-            hit.destroy()
-        if not self.outer.get_children() and self.win.get_visible():
-            self.win.hide()
+        if win is not None:
+            try:
+                win.hide()
+                win.destroy()
+            except Exception:
+                pass
+        elif hit is not None:
+            try:
+                hit.destroy()
+            except Exception:
+                pass
+        n["win"] = None
+        self._layout_all()
         self._emit("NotificationClosed", GLib.Variant("(uu)", (nid, reason)))
 
     def _close(self, nid, reason, animate=True):
@@ -616,6 +653,7 @@ class Notifier:
                 n["op"] = 1.0
                 n["card"].set_opacity(1.0)
                 self._refresh_card(n)
+                self._layout_all()
                 self._schedule_timer(n)
                 return replaces_id
 
@@ -625,15 +663,18 @@ class Notifier:
             "id": nid, "app_name": app_name or "", "app_icon": app_icon or "", "desktop": desktop,
             "summary": summary or "", "body": body or "", "actions": acts, "urgency": urgency,
             "timeout": timeout, "timer_src": 0, "anim_src": 0, "anim_cb": None, "op": 0.0,
-            "hovered": False, "closing": False, "card": None,
+            "hovered": False, "closing": False, "card": None, "win": None,
         }
         self.notifs[nid] = n
         hit = self._make_card(n)
+        n["hit"] = hit
         n["card"].set_opacity(0.0)
-        self.outer.pack_end(hit, False, False, 0)
+        win = self._new_window(hit)
+        n["win"] = win
         hit.show_all()
-        if not self.win.get_visible():
-            self.win.show()
+        win.show_all()
+        n["card"].set_opacity(0.0)
+        self._layout_all()
         self._animate_card(n, 0.0, 1.0, True)
         self._schedule_timer(n)
 

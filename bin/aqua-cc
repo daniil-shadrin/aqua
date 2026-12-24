@@ -49,11 +49,11 @@ AQUA_BIN = str(CFG / "bin/aqua")
 # больше 3 — переносятся на следующую строку. ПОСЛЕДНЯЯ кнопка списка всегда занимает
 # отдельную строку на всю ширину (100%) — сейчас это Power; добавляйте свои перед ней:
 # icon: "moon" | "leaf" | "bt" | "power" (см. ICON_FNS ниже), а обработчик — в trigger_button().
+# Кнопка Power — отдельная иконка в верхней строке (рядом с Wi-Fi), чтобы Power view открывался под курсором.
 BUTTONS = [
     {"id": "bt", "label": "Bluetooth", "icon": "bt"},
     {"id": "power", "label": "Saving", "icon": "leaf"},
     {"id": "night", "label": "Night", "icon": "moon"},
-    {"id": "pwr", "label": "Power", "icon": "power"},
 ]
 
 
@@ -393,10 +393,24 @@ def icon_sun(c):
     )
 
 
-def icon_power(c):
+def icon_power(c, size=20):
     return _svg(
         f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round">'
-        '<path d="M12 3.5v8"/><path d="M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/></g>'
+        '<path d="M12 3.5v8"/><path d="M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/></g>', size=size
+    )
+
+
+def icon_reboot(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></g>'
+    )
+
+
+def icon_shutdown(c):
+    return _svg(
+        f'<g fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round">'
+        '<path d="M12 2.8v8.4"/><path d="M7.1 6a7.8 7.8 0 1 0 9.8 0"/></g>'
     )
 
 
@@ -763,7 +777,7 @@ window {{ background: transparent; }}
 .panel {{ background: {rgba(bg)}; border: 2px solid {border}; border-radius: {panel_rad}; padding: 12px;
           box-shadow: inset 0 1px 0 {rim}; }}
 scrolledwindow, scrolledwindow viewport {{ background: transparent; border: none; }}
-.tile {{ background: {tile_bg}; border-radius: 18px; padding: 10px 12px; }}
+.tile {{ background: {tile_bg}; border-radius: 18px; padding: 12px; }}
 .sub {{ color: {sub}; font-size: 11px; font-weight: 500; }}
 .value {{ color: {ink}; font-size: 13.5px; font-weight: 600; }}
 .st-sub {{ color: {sub}; font-size: 12px; font-weight: 600; }}   /* строки Wi-Fi/Battery/CPU — шрифт как у 50% */
@@ -776,18 +790,22 @@ entry:focus {{ border-color: {acc_a}; background: {hover_bg}; }}
 entry selection {{ background: {acc_a}; color: {active_fg}; }}
 .strack {{ background: {track}; border-radius: 4px; }}
 .shigh {{ background: {acc_a}; border-radius: 4px; }}
-.btn {{ border-radius: 12px; background: {tile_bg}; padding: 8px 4px;
+.btn {{ border-radius: 12px; background: {tile_bg}; padding: 10px;
         transition: background {CSS_MS}ms ease-out; }}
 .btn.hover {{ background: {hover_bg}; }}
 .btn.active {{ background: {acc_a}; }}
 .lbl {{ color: {sub}; font-size: 10.5px; font-weight: 600; transition: color {CSS_MS}ms ease-out; }}
 .btn.active .lbl {{ color: {active_fg}; }}
-.gear {{ border-radius: 12px; padding: 8px 10px; transition: background {CSS_MS}ms ease-out; }}
+.pwrbtn {{ border-radius: 12px; background: {tile_bg}; padding: 12px;
+           transition: background {CSS_MS}ms ease-out; }}
+.pwrbtn.hover {{ background: {hover_bg}; }}
+.pwrbtn-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 600; }}
+.gear {{ border-radius: 12px; padding: 10px; transition: background {CSS_MS}ms ease-out; }}
 .gear.hover {{ background: {hover_bg}; }}
 .backlbl {{ color: {ink}; font-size: 22px; font-weight: 500; padding: 0 4px 2px 4px; }}
 .sw-lbl {{ color: {ink}; font-size: 12.5px; font-weight: 500; }}
 .capsule {{ background: {cap_bg}; border: 2px solid {rgba(ink, 0.10)}; border-radius: 12px;
-            padding: 8px 12px; transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
+            padding: 10px; transition: background {CSS_MS}ms ease-out, border-color {CSS_MS}ms ease-out; }}
 .capsule.hover {{ background: {cap_hover}; border-color: {rgba(acc, a_alpha)}; }}
 .clk-time {{ color: {ink}; font-size: 26px; font-weight: 700; }}
 .clk-date {{ color: {sub}; font-size: 11.5px; font-weight: 500; }}
@@ -803,7 +821,7 @@ entry selection {{ background: {acc_a}; color: {active_fg}; }}
 .cal-day.hover {{ background: {rgba(ink, 0.08)}; }}
 .cal-day.today {{ background: {acc_a}; color: {today_fg}; font-weight: 700; border-radius: 999px; }}
 .cal-info {{ color: {sub}; font-size: 10.5px; font-weight: 500; }}
-.netrow {{ border-radius: 10px; padding: 6px 8px; transition: background {CSS_MS}ms ease-out; }}
+.netrow {{ border-radius: 10px; padding: 8px; transition: background {CSS_MS}ms ease-out; }}
 .netrow.hover {{ background: {hover_bg}; }}
 .netrow .title {{ color: {ink}; font-size: 12.5px; font-weight: 500; transition: color {CSS_MS}ms ease-out; }}
 .netrow.active .title {{ color: {net_fg}; font-weight: 600; }}
@@ -919,6 +937,7 @@ class Indicator:
         self._scanning = False
         self._resize_guard = 0.0
         self._base_height = None
+        self._views_h_src = 0        # анимация высоты views_box (компактный Power view)
         self._last_ptr_ts = 0.0
         self._overlap_src = 0
         self._tickn = 0
@@ -974,6 +993,18 @@ class Indicator:
                 except ValueError:
                     pass
 
+    def _sync_top_power_height(self):
+        """Выровнять высоту верхней кнопки Power по высоте Wi-Fi-капсулы (две строки текста)."""
+        try:
+            h = self.wifi_row.get_preferred_height()[1]
+            if h > 0:
+                cur = self.pwr_btn.get_size_request()[1]
+                if cur != h:
+                    self.pwr_btn.set_size_request(h, h)   # квадратная кнопка = высота Wi-Fi капсулы
+        except Exception:
+            pass
+        return False
+
     # --- theme -------------------------------------------------------------
     def _sig(self):
         sig = []
@@ -1000,6 +1031,10 @@ class Indicator:
             "chev_right": svg_pixbuf(icon_chevron(sub, False)),
             "chev_down": svg_pixbuf(icon_chevron(sub, True)),
             "cpu": svg_pixbuf(icon_cpu(ink)),
+            "btn_pwr_n": svg_pixbuf(icon_power(ink, 24)),
+            "pwr_sleep": svg_pixbuf(icon_moon(ink)),
+            "pwr_reboot": svg_pixbuf(icon_reboot(ink)),
+            "pwr_shutdown": svg_pixbuf(icon_shutdown(ink)),
             "bat": {},
         }
         for spec in BUTTONS:
@@ -1033,11 +1068,18 @@ class Indicator:
             self._icons_key = icons_key
             self._build_icons()
             self.pill_img.set_from_pixbuf(self.icons["pill"])
+            if getattr(self, "top_pwr_icon", None) is not None:
+                self.top_pwr_icon.set_from_pixbuf(self.icons["btn_pwr_n"])
+            for img, key in getattr(self, "power_icons", ()):
+                pb = self.icons.get(key)
+                if pb is not None:
+                    img.set_from_pixbuf(pb)
         for key in self.sliders:
             self.sliders[key]["lay"] = None
             self.sliders[key]["kx"] = -1
             self._slider_sync(key)
         self._sync_accent_ui()
+        GLib.idle_add(self._sync_top_power_height)
         if "chev" in self.settings_widgets:
             self.settings_widgets["chev"].set_from_pixbuf(
                 self.icons["chev_down"] if self._settings_open() else self.icons["chev_right"]
@@ -1766,7 +1808,17 @@ class Indicator:
         }
         for v in self.views.values():
             self.views_box.pack_start(v, True, True, 0)
-        self.outer.pack_start(self.views_box, True, True, 0)
+        # клип по высоте: позволяет плавно анимировать и сжатие, и раскрытие (main не диктует natural)
+        self.views_clip = Gtk.ScrolledWindow()
+        self.views_clip.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+        self.views_clip.set_shadow_type(Gtk.ShadowType.NONE)
+        self.views_clip.set_propagate_natural_height(False)
+        self.views_clip.set_min_content_height(0)
+        self.views_clip.set_size_request(-1, 0)
+        self.views_clip.get_style_context().add_class("viewsclip")
+        self.views_clip.add(self.views_box)
+        self.views_clip.connect("map-event", lambda *_: (GLib.idle_add(self._views_pass_through), False)[1])
+        self.outer.pack_start(self.views_clip, True, True, 0)
 
         self.panel_win.add(self.outer)
         self.panel_win.connect("hide", lambda *_: self._panel_fade_stop())
@@ -1793,45 +1845,60 @@ class Indicator:
 
     # ---- main view
     def build_main_view(self):
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
         self.wifi_row, self.wifi_icon, self.wifi_val = self._row("Wi-Fi")
         self.bat_row, self.bat_icon, self.bat_val = self._row("Battery")
         self.cpu_row, self.cpu_icon, self.cpu_val = self._row("CPU")
-        status_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        status_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         status_tile.get_style_context().add_class("tile")
-        status_tile.pack_start(self.wifi_row, False, False, 0)
-        status_tile.pack_start(self.bat_row, False, False, 0)
-        status_tile.pack_start(self.cpu_row, False, False, 0)
-        status_tile.pack_start(self._build_brightness_block(), False, False, 0)
         self.wifi_row.get_style_context().add_class("capsule")
+        self.wifi_row.set_hexpand(True)
         self.add_hit(self.wifi_row, on_click=lambda b: self.on_wifi_row_click(b), hover=True, cursor=True)
+        # кнопка Power вверху: после сворачивания панели под Power view курсор остаётся внутри
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        top_row.set_hexpand(True)
+        top_row.pack_start(self.wifi_row, True, True, 0)
+        pwr_btn = Gtk.Box()
+        pwr_btn.get_style_context().add_class("capsule")
+        pwr_btn.set_size_request(42, -1)
+        pwr_btn.set_valign(Gtk.Align.CENTER)
+        self.pwr_btn = pwr_btn
+        self.top_pwr_icon = Gtk.Image()
+        self.top_pwr_icon.set_valign(Gtk.Align.CENTER)
+        self.top_pwr_icon.set_halign(Gtk.Align.CENTER)
+        self.top_pwr_icon.set_hexpand(True)
+        self.top_pwr_icon.set_vexpand(True)
+        pwr_btn.pack_start(self.top_pwr_icon, True, True, 0)
+        self.add_hit(pwr_btn, on_click=lambda b: self.trigger_button("pwr", b), hover=True, cursor=True)
+        top_row.pack_end(pwr_btn, False, False, 0)
+        # fill=True по ширине: Wi-Fi тянется на всю длину, Power приклеена к правому краю
+        status_tile.pack_start(top_row, False, True, 0)
+        status_tile.pack_start(self.bat_row, False, True, 0)
+        status_tile.pack_start(self.cpu_row, False, True, 0)
+        status_tile.pack_start(self._build_brightness_block(), False, True, 0)
 
         vol_tile = self.build_volume_tile()
 
         # ---- адаптивная сетка кнопок (группа; редактируется через BUTTONS сверху файла)
-        self.buttons_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        regular = BUTTONS[:-1]           # все, кроме последней (она — во всю ширину)
-        for i in range(0, len(regular), 3):
-            chunk = regular[i:i + 3]
-            grid = Gtk.Grid(column_homogeneous=True, column_spacing=8)
+        self.buttons_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for i in range(0, len(BUTTONS), 3):
+            chunk = BUTTONS[i:i + 3]
+            grid = Gtk.Grid(column_homogeneous=True, column_spacing=12)
             for col, spec in enumerate(chunk):
                 b = self._make_button(spec)
                 grid.attach(b["box"], col, 0, 1, 1)
-            self.buttons_group.pack_start(grid, False, False, 0)
-        if BUTTONS:
-            last = self._make_button(BUTTONS[-1])
-            last["box"].set_hexpand(True)
-            self.buttons_group.pack_start(last["box"], False, False, 0)
+            self.buttons_group.pack_start(grid, False, True, 0)
 
-        v.pack_start(status_tile, False, False, 0)
-        v.pack_start(vol_tile, False, False, 0)
-        v.pack_start(self.buttons_group, False, False, 0)
-        v.pack_start(self.build_settings(), False, False, 0)
+        # fill=True по ширине для всех блоков main: ширина панели и Wi-Fi не зависят от текста
+        v.pack_start(status_tile, False, True, 0)
+        v.pack_start(vol_tile, False, True, 0)
+        v.pack_start(self.buttons_group, False, True, 0)
+        v.pack_start(self.build_settings(), False, True, 0)
         return v
 
     def _build_brightness_block(self):
-        grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         head = Gtk.Box(spacing=8)
         tl = Gtk.Label(label="Brightness")
         tl.get_style_context().add_class("vol-lbl")
@@ -1855,7 +1922,7 @@ class Indicator:
         return grp
 
     def build_volume_tile(self):
-        vol_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        vol_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         vol_tile.get_style_context().add_class("tile")
         self.vol_val = Gtk.Label(label="0%")
         self.mic_val = Gtk.Label(label="0%")
@@ -1863,7 +1930,7 @@ class Indicator:
             ("out", "Volume", self.vol_val, "mute", "vol_icon"),
             ("mic", "Microphone", self.mic_val, "mic_mute", "mic_icon"),
         ):
-            grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             head = Gtk.Box(spacing=8)
             tl = Gtk.Label(label=title)
             tl.get_style_context().add_class("vol-lbl")
@@ -2149,19 +2216,35 @@ class Indicator:
         return v
 
     def build_power_view(self):
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         head = self._view_header("Power", None, None)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.get_style_context().add_class("tile")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.power_icons = []
         rows = (
-            ("Sleep", "Приостановить систему", "suspend"),
-            ("Reboot", "Перезагрузить компьютер", "reboot"),
-            ("Shutdown", "Выключить компьютер", "poweroff"),
+            ("Sleep", "suspend", "pwr_sleep"),
+            ("Reboot", "reboot", "pwr_reboot"),
+            ("Shutdown", "poweroff", "pwr_shutdown"),
         )
-        for title, meta, act in rows:
-            box.pack_start(
-                self._net_row(title, meta, on_click=lambda b, a=act: self.do_power(a, b), group="main"),
-                False, False, 0)
+        for title, act, ikey in rows:
+            btn = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            btn.get_style_context().add_class("pwrbtn")
+            btn.set_hexpand(True)
+            icon = Gtk.Image()
+            icon.set_valign(Gtk.Align.CENTER)
+            lbl = Gtk.Label(label=title)
+            lbl.get_style_context().add_class("pwrbtn-lbl")
+            lbl.set_hexpand(True)
+            lbl.set_xalign(0.5)
+            lbl.set_valign(Gtk.Align.CENTER)
+            spacer = Gtk.Box()
+            spacer.set_size_request(18, 1)
+            btn.pack_start(icon, False, False, 0)
+            btn.pack_start(lbl, True, True, 0)
+            btn.pack_end(spacer, False, False, 0)
+            self.power_icons.append((icon, ikey))
+            self.add_hit(btn, on_click=lambda b, a=act: self.do_power(a, b),
+                         hover=True, cursor=True)
+            box.pack_start(btn, False, False, 0)
         v.pack_start(head, False, False, 0)
         v.pack_start(box, False, False, 0)
         return v
@@ -2184,9 +2267,76 @@ class Indicator:
         self.set_view("main")
 
     # --- views / actions ---------------------------------------------------
+    def _view_height(self, name):
+        v = self.views.get(name)
+        if v is None:
+            return 0
+        h = v.get_preferred_height()[1]
+        return max(1, int(h))
+
+    def _views_h_stop(self):
+        if self._views_h_src:
+            try:
+                GLib.source_remove(self._views_h_src)
+            except Exception:
+                pass
+            self._views_h_src = 0
+
+    def _snap_views_height(self, h):
+        self._views_h_stop()
+        self.views_clip.set_size_request(-1, max(1, int(h)))
+        self.views_box.queue_resize()
+
+    def _sync_views_clip_height(self):
+        """Синхронизировать высоту клипа видов с main при открытии/закрытии Settings/Blur."""
+        if self.view != "main" or self._views_h_src:
+            return
+        try:
+            h = self._view_height("main")
+            cur = self.views_clip.get_size_request()[1]
+            if h > 0 and cur != h:
+                self.views_clip.set_size_request(-1, h)
+                self.views_box.queue_resize()
+        except Exception:
+            pass
+
+    def _animate_views_height(self, target, animate=True):
+        target = max(1, int(target))
+        if not animate or not self.panel_win.get_visible():
+            self._snap_views_height(target)
+            return
+        self._views_h_stop()
+        cur = self.views_clip.get_allocated_height()
+        if cur <= 0:
+            cur = self.views_clip.get_size_request()[1]
+        if cur <= 0 or abs(cur - target) < 1:
+            self._snap_views_height(target)
+            return
+        steps = SURFACE_STEPS
+        self._guard_resize(steps * FRAME_MS + 220)
+        log("views height", int(cur), "->", target)
+        st = {"i": 0}
+
+        def tick():
+            st["i"] += 1
+            t = st["i"] / steps
+            e = ease_open(t)
+            h = cur + (target - cur) * e
+            self.views_clip.set_size_request(-1, int(round(h)))
+            self.views_box.queue_resize()
+            self._hits_invalid()
+            if st["i"] >= steps:
+                self.views_clip.set_size_request(-1, target)
+                self._views_h_src = 0
+                return False
+            return True
+
+        self._views_h_src = GLib.timeout_add(FRAME_MS, tick)
+
     def set_view(self, name):
         if name == self.view:
             return
+        old = self.view
         self._clear_hover()
         self.view = name
         self._guard_resize()
@@ -2195,6 +2345,16 @@ class Indicator:
                 v.show()
             else:
                 v.hide()
+        if name == "power":
+            # компактная высота под три кнопки; кнопка Power вверху панели, курсор остаётся внутри
+            self._animate_views_height(self._view_height("power"), animate=True)
+        else:
+            if old == "power" or name == "main":
+                if name == "main":
+                    target = max(self._base_height or 0, self._view_height("main"))
+                else:
+                    target = self._base_height if self._base_height is not None else self._view_height("main")
+                self._animate_views_height(target, animate=self.panel_win.get_visible())
         log("view ->", name)
         self._cur_nets = None
         self._cur_bt = None
@@ -2283,6 +2443,13 @@ class Indicator:
             pass
         return False
 
+    def _views_pass_through(self):
+        try:
+            self._pt_walk(self.views_clip.get_window())
+        except Exception:
+            pass
+        return False
+
     def on_settings_header_click(self, button):
         # список настроек открывается/закрывается ТОЛЬКО по клику (без hover)
         if self._settings_open():
@@ -2353,6 +2520,7 @@ class Indicator:
             self.blur_clip.set_size_request(-1, int(end))
             if not show:
                 self.blur_clip.hide()
+            self._sync_views_clip_height()
             return
         steps = SURFACE_STEPS
         state = {"i": 0}
@@ -2363,12 +2531,14 @@ class Indicator:
             h = start + (end - start) * e
             self._guard_resize(300)
             self.blur_clip.set_size_request(-1, max(0, int(round(h))))
+            self._sync_views_clip_height()
             if state["i"] >= steps:
                 self._blur_src = 0
                 self.blur_clip.set_size_request(-1, int(end))
                 if not show:
                     self.blur_clip.hide()
                 self._guard_resize(450)
+                self._sync_views_clip_height()
                 return False
             return True
         self._guard_resize(450)
@@ -2411,6 +2581,7 @@ class Indicator:
             self.settings_clip.set_size_request(-1, 0)
             self.settings_clip.hide()
             self.settings_content.hide()
+            self._sync_views_clip_height()
             return
         self._animate_settings(False)
 
@@ -2429,6 +2600,7 @@ class Indicator:
             if not show:
                 self.settings_clip.hide()
                 self.settings_content.hide()
+            self._sync_views_clip_height()
             return
         steps = SURFACE_STEPS
         state = {"i": 0}
@@ -2440,12 +2612,15 @@ class Indicator:
             h = start + (end - start) * e
             self._guard_resize(300)
             self.settings_clip.set_size_request(-1, max(0, int(round(h))))
+            self._sync_views_clip_height()
             if state["i"] >= steps:
                 self._settings_src = 0
                 self.settings_clip.set_size_request(-1, int(end))
+                self._sync_views_clip_height()
                 if not show:
                     self.settings_clip.hide()
                     self.settings_content.hide()
+                    self._sync_views_clip_height()
                 self._guard_resize(450)
                 return False
             return True
@@ -2676,7 +2851,9 @@ class Indicator:
             return False
         h = self.views["main"].get_preferred_height()[1]
         self._base_height = h
-        self.views_box.set_size_request(-1, h)
+        self.views_clip.set_size_request(-1, h)
+        self.views_box.queue_resize()
+        GLib.idle_add(self._views_pass_through)
         log("base_height", h)
         return False
 
@@ -3171,6 +3348,11 @@ class Indicator:
             if event is not None:
                 ww, hh = self.panel_win.get_size()
                 inside = 6 <= event.x <= ww - 7 and 6 <= event.y <= hh - 7
+
+            if self._views_h_src and inside:
+                # leave от анимации высоты (Power ↔ main), курсор всё ещё внутри — игнорируем
+                log("leave ignored (views anim)")
+                return False
             if (detail == 3 and inside) or time.monotonic() < self._resize_guard:
                 # detail 3 + координаты внутри окна = указатель ушёл на поверхность поверх панели
                 # (уведомление/слайдер), либо это leave от нашего же ресайза. Не закрываем сразу,
@@ -3198,6 +3380,20 @@ class Indicator:
                 pass
             self._overlap_src = 0
 
+    def _pointer_in_panel(self):
+        """Фактически ли курсор внутри окна панели (для leave-событий от ресайза/клика без движения).
+        На Wayland GDK отдаёт координаты относительно поверхности под курсором (нашей панели)."""
+        try:
+            disp = Gdk.Display.get_default()
+            seat = disp.get_default_seat()
+            ptr = seat.get_pointer()
+            _scr, x, y = ptr.get_position()
+            w = max(1, self.panel_win.get_allocated_width())
+            h = max(1, self.panel_win.get_allocated_height())
+            return 0 <= x <= w and 0 <= y <= h
+        except Exception:
+            return False
+
     def _overlap_watch(self):
         """Опросить состояние: если после leave указатель так и не подал признаков жизни на панели —
         закрыть панель (лечит «зависшую» панель при быстром уводе курсора)."""
@@ -3210,6 +3406,10 @@ class Indicator:
                 return False
             if time.monotonic() - self._last_ptr_ts >= 0.35:
                 self._overlap_src = 0
+                if self._pointer_in_panel():
+                    self.panel_hover = True
+                    self._touch_pointer()
+                    return False
                 log("watch -> hide")
                 self.panel_hover = False
                 self._clear_hover()
