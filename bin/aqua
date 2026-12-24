@@ -601,7 +601,7 @@ def effects_block(vars_):
     """Глобальный blur{}, скругление окон и тени слоёв (waybar, лаунчер, уведомления, панель, часы).
     geometry-corner-radius для слоёв задаётся всегда (не зависит от shadows), иначе при
     shadows=off/blur=on размытие и углы слоёв квадратные, а у waybar артефакты на углах.
-    Уведомления (aqua-notify) без backdrop-blur: его прямоугольник просвечивал бы в зазорах."""
+    Уведомления тоже с backdrop-blur (xray false)."""
     st = read_settings()
     blur_on, _, shadows_on, _, _ = effective(st)
     shadow = vars_.get("shadow_cool", "#00000047")
@@ -628,7 +628,7 @@ def effects_block(vars_):
     rules = [
         layer_rule("^waybar$", vars_.get("bar_radius", "16"), None, False),
         layer_rule("^launcher$", vars_.get("fz_radius", "22"), (34, 6, 18), True),
-        layer_rule("^aqua-notify$", vars_.get("mk_radius", "20"), (26, 6, 12), None),
+        layer_rule("^aqua-notify$", vars_.get("mk_radius", "20"), (26, 6, 12), True),
         layer_rule("^aqua-cc$", vars_.get("niri_radius", "16"), (40, 8, 14), True),
         layer_rule("^aqua-clock-pop$", vars_.get("niri_radius", "16"), (40, 8, 14), True),
     ]
