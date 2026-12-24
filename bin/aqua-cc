@@ -973,6 +973,7 @@ class Indicator:
         threading.Thread(target=self._worker_loop, daemon=True).start()
         self.apply_theme()
 
+
         self.pill_win.show_all()
         self.panel_win.hide()
         # вместо опроса каждые 1.5 с — inotify-монитор каталога конфига (0 пробуждений в простое);
@@ -1862,13 +1863,12 @@ class Indicator:
         pwr_btn = Gtk.Box()
         pwr_btn.get_style_context().add_class("capsule")
         pwr_btn.set_size_request(42, -1)
+        pwr_btn.set_hexpand(False)
         pwr_btn.set_valign(Gtk.Align.CENTER)
         self.pwr_btn = pwr_btn
         self.top_pwr_icon = Gtk.Image()
         self.top_pwr_icon.set_valign(Gtk.Align.CENTER)
         self.top_pwr_icon.set_halign(Gtk.Align.CENTER)
-        self.top_pwr_icon.set_hexpand(True)
-        self.top_pwr_icon.set_vexpand(True)
         pwr_btn.pack_start(self.top_pwr_icon, True, True, 0)
         self.add_hit(pwr_btn, on_click=lambda b: self.trigger_button("pwr", b), hover=True, cursor=True)
         top_row.pack_end(pwr_btn, False, False, 0)
