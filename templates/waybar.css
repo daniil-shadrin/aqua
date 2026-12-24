@@ -12,8 +12,10 @@
 }
 
 window#waybar {
-    background: {{bar_bg}};
-    border: 2px solid {{bar_border}};
+    background-image: url("{{bar_bg_image}}");
+    background-repeat: no-repeat;
+    background-color: transparent;
+    border: none;
     border-radius: {{bar_radius}};
     box-shadow: {{bar_shadow}};
     color: {{ink}};

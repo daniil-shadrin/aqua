@@ -390,6 +390,7 @@ def tokens(theme):
         base = d.get(f"ansi_{k}", "#888888")
         d[f"ansi_dim_{k}"] = mix(base, bg, 0.40)
     d["sw_image"] = str(wallpaper_path(theme["name"]))
+    d["bar_bg_image"] = str(HOME / ".config/waybar/bar-bg.png")
     acc = str(st.get("accent", "")).strip()
     if re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
         # акцент из настроек: пересчитываем все акцент-зависимые токены от базового accent темы
@@ -487,12 +488,9 @@ def tokens(theme):
         for k in ("bar_bg", "fz_bg", "mk_bg", "bar_border", "fz_border", "mk_border"):
             if theme.get(k + "_glass"):
                 d[k] = theme[k + "_glass"]
-    # кромка waybar всегда непрозрачная (скомпозичена с фоном): полупрозрачный border
-    # на скруглённых углах GTK даёт грязные пятна/неровную дугу
-    d["bar_border"] = flatten_hex(d.get("bar_border", ""), d.get("bar_bg", "#000000"))
     if not transparency:
-        # непрозрачный режим: кромки остальных слоёв тоже без альфы
-        for bk, bgk in (("fz_border", "fz_bg"), ("mk_border", "mk_bg")):
+        # непрозрачный режим: кромки всех слоёв без альфы (иначе артефакты на углах)
+        for bk, bgk in (("bar_border", "bar_bg"), ("fz_border", "fz_bg"), ("mk_border", "mk_bg")):
             d[bk] = flatten_hex(d.get(bk, ""), d.get(bgk, "#000000"))
     # fuzzel принимает цвета только в 8-значном hex (#rrggbbaa): 6-значный border
     # ломает разбор всего [colors] (прозрачность/фон сбрасываются)
@@ -1008,6 +1006,86 @@ def ensure_gtk4_symlink():
         print(f"aqua: не смог сделать симлинк gtk-4.0/gtk.css: {e}", file=sys.stderr)
 
 
+def _parse_rgba(v):
+    m = re.fullmatch(r"#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?", str(v).strip())
+    if not m:
+        return None
+    h = m.group(1)
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    a = int(m.group(2), 16) if m.group(2) else 255
+    return (r, g, b, a)
+
+
+def _screen_width():
+    try:
+        import json as _json
+        out = _json.loads(subprocess.check_output(["niri", "msg", "--json", "outputs"],
+                                                  stderr=subprocess.DEVNULL, timeout=2))
+        widths = []
+        for o in out.values():
+            lg = o.get("logical") or {}
+            w = lg.get("width") or (o.get("modes") or [{}])[0].get("width")
+            if w:
+                widths.append(int(w))
+        if widths:
+            return max(widths)
+    except Exception:
+        pass
+    return 1920
+
+
+def gen_bar_bg(vars_):
+    """Фон+полупрозрачная граница waybar готовой PNG (4x supersampling).
+    GTK3 CSS рисует полупрозрачный border на скруглённых углах грязными блоками/пятнами;
+    растровая картинка даёт чистую дугу, сохраняя alpha/blur/glass (niri размывает за слоем)."""
+    import io
+    from PIL import Image, ImageDraw
+    h = max(20, int(float(vars_.get("bar_height", "34"))))
+    r = max(0, int(float(vars_.get("bar_radius", "16"))))
+    ml = int(float(vars_.get("bar_margin_left", "10")))
+    mr = int(float(vars_.get("bar_margin_right", "10")))
+    w = max(80, _screen_width() - ml - mr)
+    spec = str(vars_.get("bar_bg", "#000000ff"))
+    cols = [c for c in (_parse_rgba(x) for x in re.findall(r"#[0-9a-fA-F]{6,8}", spec)) if c]
+    if not cols:
+        cols = [(30, 30, 30, 240)]
+    border = _parse_rgba(vars_.get("bar_border", "#00000000")) or (0, 0, 0, 0)
+    bw = 2
+    S = 4
+    big = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(big)
+    if border[3] > 0:
+        draw.rounded_rectangle((0, 0, w * S - 1, h * S - 1), radius=r * S, fill=border)
+    c1, c2 = cols[0], cols[-1]
+    grad = Image.new("RGBA", (w * S, h * S))
+    gd = ImageDraw.Draw(grad)
+    for yy in range(h * S):
+        t = yy / max(1, h * S - 1)
+        gd.line([(0, yy), (w * S, yy)],
+                fill=tuple(round(c1[i] + (c2[i] - c1[i]) * t) for i in range(4)))
+    mask = Image.new("L", (w * S, h * S), 0)
+    md = ImageDraw.Draw(mask)
+    rr = max(0, (r - bw) * S)
+    md.rounded_rectangle((bw * S, bw * S, w * S - 1 - bw * S, h * S - 1 - bw * S),
+                         radius=rr, fill=255)
+    big.paste(grad, (0, 0), mask)
+    img = big.resize((w, h), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    data = buf.getvalue()
+    path = HOME / ".config/waybar/bar-bg.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.exists() and path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    tmp = path.with_suffix(".png.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+    return True
+
+
 def apply(name, wallpaper=True, notify=True):
     theme = load_theme(name)
     vars_ = tokens(theme)
@@ -1020,6 +1098,7 @@ def apply(name, wallpaper=True, notify=True):
             die(f"{tmpl}: не заполнены плейсхолдеры: {', '.join(sorted(set(left)))}")
         changed |= write_atomic(target, text)
 
+    changed |= gen_bar_bg(vars_)
     niri_changed = render_niri(vars_)
     ensure_gtk4_symlink()
     write_state(theme=theme["name"])
