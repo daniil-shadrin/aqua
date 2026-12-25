@@ -938,6 +938,7 @@ class Indicator:
         self._resize_guard = 0.0
         self._base_height = None
         self._views_h_src = 0        # анимация высоты views_box (компактный Power view)
+        self._sync_pending = False   # debounce синка высоты клипа по контенту
         self._last_ptr_ts = 0.0
         self._overlap_src = 0
         self._tickn = 0
@@ -1807,8 +1808,9 @@ class Indicator:
             "bt": self.build_bt_view(),
             "power": self.build_power_view(),
         }
-        for v in self.views.values():
+        for vn, v in self.views.items():
             self.views_box.pack_start(v, True, True, 0)
+            v.connect("size-allocate", self._on_view_allocate, vn)
         # клип по высоте: позволяет плавно анимировать и сжатие, и раскрытие (main не диктует natural)
         self.views_clip = Gtk.ScrolledWindow()
         self.views_clip.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
@@ -2287,16 +2289,44 @@ class Indicator:
         self.views_clip.set_size_request(-1, max(1, int(h)))
         self.views_box.queue_resize()
 
+    def _queue_sync_views_height(self):
+        if self._sync_pending:
+            return
+        self._sync_pending = True
+
+        def cb():
+            self._sync_pending = False
+            self._sync_views_clip_height()
+            return False
+
+        GLib.idle_add(cb)
+
+    def _on_view_allocate(self, _w, _alloc, name):
+        if name == self.view and not self._views_h_src:
+            self._queue_sync_views_height()
+
     def _sync_views_clip_height(self):
-        """Синхронизировать высоту клипа видов с main при открытии/закрытии Settings/Blur."""
-        if self.view != "main" or self._views_h_src:
+        """Держать высоту клипа видов = высоте текущего вида (main + Settings, wifi/bt список)."""
+        if self._views_h_src:
             return
         try:
-            h = self._view_height("main")
+            if self.view == "main":
+                h = self._view_height("main")
+                if not self._settings_open():
+                    self._base_height = h
+            elif self.view in ("wifi", "bt"):
+                h = max(self._base_height or 0, self._view_height(self.view))
+            else:
+                return
+            if h <= 0:
+                return
             cur = self.views_clip.get_size_request()[1]
-            if h > 0 and cur != h:
+            if cur != h:
                 self.views_clip.set_size_request(-1, h)
                 self.views_box.queue_resize()
+                GLib.idle_add(self._views_pass_through)
+                if self.panel_win.get_visible():
+                    self._guard_resize(250)
         except Exception:
             pass
 
@@ -2348,6 +2378,9 @@ class Indicator:
         if name == "power":
             # компактная высота под три кнопки; кнопка Power вверху панели, курсор остаётся внутри
             self._animate_views_height(self._view_height("power"), animate=True)
+        elif name in ("wifi", "bt"):
+            target = max(self._base_height or 0, self._view_height(name))
+            self._animate_views_height(target, animate=self.panel_win.get_visible())
         else:
             if old == "power" or name == "main":
                 if name == "main":
@@ -2839,9 +2872,10 @@ class Indicator:
             self._update_bt_view(d)
 
         if self._base_height is None:
-            # нижняя граница высоты окна = высота главного вида (с реальными иконками/текстом):
-            # окно не «схлопывается» меньше главного вида при смене видов
+            # начальная высота по главному виду (потом уточняется после появления Brightness/Mic)
             GLib.idle_add(self._set_base_height)
+        else:
+            self._queue_sync_views_height()
         return False
 
     def _set_base_height(self):
@@ -2854,6 +2888,7 @@ class Indicator:
         self.views_clip.set_size_request(-1, h)
         self.views_box.queue_resize()
         GLib.idle_add(self._views_pass_through)
+        self._queue_sync_views_height()
         log("base_height", h)
         return False
 
@@ -3260,6 +3295,8 @@ class Indicator:
             self.panel_win.show()
             self._panel_fade(0.0, 1.0, True)
         GLib.idle_add(self._slider_sync_idle)
+        GLib.idle_add(self._views_pass_through)
+        GLib.timeout_add(80, lambda: (self._views_pass_through(), False)[1])
 
     def _slider_sync_idle(self):
         for key in self.sliders:
