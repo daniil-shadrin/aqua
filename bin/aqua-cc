@@ -1916,9 +1916,9 @@ class Indicator:
         self.bri_icon.set_valign(Gtk.Align.CENTER)
         fx = self._make_slider("bri")
         row.pack_start(self.bri_icon, False, False, 0)
-        row.pack_start(fx, True, True, 0)
-        grp.pack_start(head, False, False, 0)
-        grp.pack_start(row, False, False, 0)
+        row.pack_start(fx, False, False, 0)
+        grp.pack_start(head, False, True, 0)
+        grp.pack_start(row, False, True, 0)
         self.sliders["bri"]["group"] = grp
         self.bri_grp = grp
         return grp
@@ -1953,10 +1953,10 @@ class Indicator:
             setattr(self, icon_attr, icon)
             fx = self._make_slider(key)
             row.pack_start(icon, False, False, 0)
-            row.pack_start(fx, True, True, 0)
-            grp.pack_start(head, False, False, 0)
-            grp.pack_start(row, False, False, 0)
-            vol_tile.pack_start(grp, False, False, 0)
+            row.pack_start(fx, False, False, 0)
+            grp.pack_start(head, False, True, 0)
+            grp.pack_start(row, False, True, 0)
+            vol_tile.pack_start(grp, False, True, 0)
             self.sliders[key]["group"] = grp
         return vol_tile
 
@@ -1965,7 +1965,7 @@ class Indicator:
         target = SOURCE if key == "mic" else (None if key == "bri" else SINK)
         fx = Gtk.Fixed()
         fx.set_size_request(206, 28)
-        fx.set_hexpand(True)
+        fx.set_hexpand(False)   # фикс. ширина: трек не раздувает min-width панели (иначе контент уезжает вправо)
         fx.set_valign(Gtk.Align.CENTER)
         fx.set_margin_start(4)
         fx.set_margin_end(4)
