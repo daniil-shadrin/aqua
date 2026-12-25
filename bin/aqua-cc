@@ -3386,10 +3386,6 @@ class Indicator:
                 ww, hh = self.panel_win.get_size()
                 inside = 6 <= event.x <= ww - 7 and 6 <= event.y <= hh - 7
 
-            if self._views_h_src and inside:
-                # leave от анимации высоты (Power ↔ main), курсор всё ещё внутри — игнорируем
-                log("leave ignored (views anim)")
-                return False
             if (detail == 3 and inside) or time.monotonic() < self._resize_guard:
                 # detail 3 + координаты внутри окна = указатель ушёл на поверхность поверх панели
                 # (уведомление/слайдер), либо это leave от нашего же ресайза. Не закрываем сразу,
@@ -3417,20 +3413,6 @@ class Indicator:
                 pass
             self._overlap_src = 0
 
-    def _pointer_in_panel(self):
-        """Фактически ли курсор внутри окна панели (для leave-событий от ресайза/клика без движения).
-        На Wayland GDK отдаёт координаты относительно поверхности под курсором (нашей панели)."""
-        try:
-            disp = Gdk.Display.get_default()
-            seat = disp.get_default_seat()
-            ptr = seat.get_pointer()
-            _scr, x, y = ptr.get_position()
-            w = max(1, self.panel_win.get_allocated_width())
-            h = max(1, self.panel_win.get_allocated_height())
-            return 0 <= x <= w and 0 <= y <= h
-        except Exception:
-            return False
-
     def _overlap_watch(self):
         """Опросить состояние: если после leave указатель так и не подал признаков жизни на панели —
         закрыть панель (лечит «зависшую» панель при быстром уводе курсора)."""
@@ -3443,10 +3425,6 @@ class Indicator:
                 return False
             if time.monotonic() - self._last_ptr_ts >= 0.35:
                 self._overlap_src = 0
-                if self._pointer_in_panel():
-                    self.panel_hover = True
-                    self._touch_pointer()
-                    return False
                 log("watch -> hide")
                 self.panel_hover = False
                 self._clear_hover()
