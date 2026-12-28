@@ -34,9 +34,10 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango  # noqa: E402
 
 HOME = Path.home()
 CFG = HOME / ".config/aqua"
@@ -269,6 +270,19 @@ def make_knob(size=28):
                 data += bytes((col, col, col, int(a * 255.0 + 0.5)))
     return GdkPixbuf.Pixbuf.new_from_bytes(
         GLib.Bytes.new(bytes(data)), GdkPixbuf.Colorspace.RGB, True, 8, size, size, size * 4)
+
+
+class SliderFixed(Gtk.Fixed):
+    """Gtk.Fixed с фиксированной preferred-шириной: кноб 28px на краях может выходить
+    канвасом за трек на 4px, но это не должно раздувать min-width панели."""
+    __gtype_name__ = "AquaSliderFixed"
+
+    def __init__(self, width=206):
+        super().__init__()
+        self._pref_w = int(width)
+
+    def do_get_preferred_width(self):
+        return (self._pref_w, self._pref_w)
 
 
 def svg_pixbuf(svg):
@@ -1754,8 +1768,13 @@ class Indicator:
         v = Gtk.Label(label="…")
         v.get_style_context().add_class("st-val")
         v.set_xalign(0)
-        texts.pack_start(t, False, False, 0)
-        texts.pack_start(v, False, False, 0)
+        for lbl in (t, v):
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_single_line_mode(True)
+            lbl.set_width_chars(1)
+            lbl.set_hexpand(True)
+        texts.pack_start(t, False, True, 0)
+        texts.pack_start(v, False, True, 0)
         box.pack_start(icon, False, False, 0)
         box.pack_start(texts, True, True, 0)
         return box, icon, v
@@ -1963,9 +1982,9 @@ class Indicator:
     def _make_slider(self, key):
         """Ползунок — составной из CSS-боксов на Gtk.Fixed (без дочерних GdkWindow и Cairo)."""
         target = SOURCE if key == "mic" else (None if key == "bri" else SINK)
-        fx = Gtk.Fixed()
+        fx = SliderFixed(206)
         fx.set_size_request(206, 28)
-        fx.set_hexpand(False)   # фикс. ширина: трек не раздувает min-width панели (иначе контент уезжает вправо)
+        fx.set_hexpand(False)   # фикс. ширина: трек не раздувает min-width панели
         fx.set_valign(Gtk.Align.CENTER)
         fx.set_margin_start(4)
         fx.set_margin_end(4)
@@ -2968,7 +2987,7 @@ class Indicator:
             H = fx.get_allocated_height()
         if W <= 20 or H <= 8:
             return
-        r = 10.0
+        r = 10.0   # радиус белого круга кноба: центр у самого края трека (без пустых зазоров)
         v = max(0.0, min(100.0, s["val"])) / 100.0
         kx = int(round(r + v * (W - 2 * r)))
         ly = (W, H, kx)
